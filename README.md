@@ -118,4 +118,4 @@ Output: `dist\AutoTVSwitch.exe` (self-contained, no .NET runtime installation re
 
 ## License
 
-[MIT](LICENSE)
+[GNU General Public License v3.0](LICENSE)
