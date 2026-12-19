@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build solution
+        run: dotnet build AutoTVSwitch.slnx -c Release
+
+      - name: Run unit tests
+        run: dotnet run --project tests/AutoTVSwitch.Tests/AutoTVSwitch.Tests.csproj -c Release --no-build

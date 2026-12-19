@@ -1,0 +1,290 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using Microsoft.Win32;
+using AutoTVSwitch.Core;
+using AutoTVSwitch.Display;
+using AutoTVSwitch.Native;
+using AutoTVSwitch.UI;
+
+namespace AutoTVSwitch
+{
+    public partial class App : Application
+    {
+        private const string MutexName = "AutoTVSwitch.SingleInstance.v1";
+        private const string ShowEventName = "AutoTVSwitch.ShowWindow.v1";
+        private const string ExitEventName = "AutoTVSwitch.Exit.v1";
+
+        private Mutex? _mutex;
+        private EventWaitHandle? _showEvent;
+        private EventWaitHandle? _exitEvent;
+        private TrayIcon? _tray;
+        private TvWatcher? _watcher;
+        private HotkeyManager? _hotkeys;
+        private MainWindow? _window;
+        private (bool, bool, string, string) _detectionKey;
+
+        public AppSettings Settings { get; private set; } = null!;
+        public SwitchController Controller { get; private set; } = null!;
+        public TvRemote Remote { get; private set; } = null!;
+        public MainViewModel ViewModel { get; private set; } = null!;
+        public bool IsExiting { get; private set; }
+
+        protected override void OnStartup(StartupEventArgs e)
+        {
+            _mutex = new Mutex(true, MutexName, out bool first);
+            bool exitRequest = e.Args.Any(a => a.Equals("--exit", StringComparison.OrdinalIgnoreCase));
+            if (!first || exitRequest)
+            {
+                // Already running: signal the active instance to show its window, or exit cleanly with --exit.
+                try
+                {
+                    using var existing = EventWaitHandle.OpenExisting(exitRequest ? ExitEventName : ShowEventName);
+                    existing.Set();
+                }
+                catch { }
+                if (first) { try { _mutex.ReleaseMutex(); } catch { } }
+                _mutex.Dispose();
+                _mutex = null;
+                Shutdown();
+                return;
+            }
+            _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+            new Thread(() =>
+            {
+                try { while (!IsExiting && _showEvent.WaitOne()) Dispatcher.BeginInvoke(ShowMainWindow); }
+                catch (ObjectDisposedException) { }
+            }) { IsBackground = true }.Start();
+            _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
+            new Thread(() =>
+            {
+                try { if (!IsExiting && _exitEvent.WaitOne()) Dispatcher.BeginInvoke(ExitApp); }
+                catch (ObjectDisposedException) { }
+            }) { IsBackground = true }.Start();
+
+            DispatcherUnhandledException += (_, ex) =>
+            {
+                Logger.Error("Unexpected error: " + ex.Exception.Message);
+                ex.Handled = true;
+            };
+
+            base.OnStartup(e);
+            Logger.Info("AutoTVSwitch started.");
+            DisplayManager.Warning = Logger.Warn;
+
+            Settings = AppSettings.Load();
+            Settings.Save();
+            Remote = new TvRemote(() => Settings);
+            Controller = new SwitchController(() => Settings, Remote);
+            Controller.Changed += OnControllerChangedBackground;
+            Controller.DetectionPause += p => { if (_watcher != null) _watcher.Paused = p; };
+            ViewModel = new MainViewModel(Settings, Controller);
+            ViewModel.SettingsChanged += OnSettingsChanged;
+            Logger.Logged += entry =>
+            {
+                if (!IsExiting) Dispatcher.BeginInvoke(() => { if (!IsExiting) ViewModel.AddLog(entry); });
+            };
+
+            Controller.Notify += (title, text, error) => Dispatcher.BeginInvoke(() =>
+            {
+                if (!IsExiting && (Settings.Notifications || error)) _tray?.ShowNotification(title, text, error);
+            });
+
+            _tray = new TrayIcon(this);
+            _hotkeys = new HotkeyManager();
+            RegisterHotkeys();
+            AutoStart.Apply(Settings.StartWithWindows);
+
+            _watcher = new TvWatcher(() => Settings, Remote);
+            _detectionKey = BuildDetectionKey();
+            _watcher.StatusChanged += (on, text) => Dispatcher.BeginInvoke(() =>
+            {
+                if (IsExiting) return;
+                ViewModel.TvConnected = on;
+                ViewModel.TvStatus = text;
+            });
+            _watcher.TvStateChanged += on => Dispatcher.BeginInvoke(() => { if (!IsExiting) OnTvStateChanged(on); });
+            _watcher.Start();
+
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+
+            ViewModel.RebuildTiles();
+            Controller.Refresh();
+
+            bool startHidden = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase)) || Settings.StartMinimized;
+            if (!startHidden) ShowMainWindow();
+            else TrimMemory();
+        }
+
+        private (bool, bool, string, string) BuildDetectionKey() =>
+            (Settings.UseAdb, Settings.AutoSwitch, Settings.TvId,
+             $"{Settings.TvAdbAddress}|{Settings.TvHdmiInputId}|{Settings.AdbPath}");
+
+        private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs pe)
+        {
+            if (IsExiting) return;
+            if (pe.Mode == PowerModes.Resume)
+            {
+                Logger.Info("Resumed from sleep.");
+                _watcher?.Reset();
+                Dispatcher.BeginInvoke(() => { if (!IsExiting) Controller.Refresh(); });
+            }
+        }
+
+        private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+        {
+            if (IsExiting) return;
+            Dispatcher.BeginInvoke(() => { if (!IsExiting && !Controller.Busy) Controller.Refresh(); });
+        }
+
+        private void OnControllerChangedBackground()
+        {
+            if (IsExiting) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (IsExiting) return;
+                OnControllerChanged();
+                if (_pendingAuto is bool q && !Controller.Busy) ApplyAutoSwitch(q);
+            });
+        }
+
+        private void OnControllerChanged()
+        {
+            ViewModel.UpdateFromController();
+            var tip = Controller.State switch
+            {
+                OutputState.Tv or OutputState.Mixed => $"AutoTVSwitch – {ViewModel.StateTitle}",
+                OutputState.Desktop => "AutoTVSwitch – Desktop",
+                _ => "AutoTVSwitch"
+            };
+            _tray?.UpdateState(Controller.State, tip);
+        }
+
+        private void OnTvStateChanged(bool on)
+        {
+            Logger.Info(on
+                ? $"TV switched to HDMI {Settings.TvHdmiPort}."
+                : "TV entered standby or left PC HDMI input.");
+            ApplyAutoSwitch(on);
+        }
+
+        // Transitions arriving while a switch is already running are queued so the latest state always wins.
+        private bool? _pendingAuto;
+
+        private void ApplyAutoSwitch(bool on)
+        {
+            if (IsExiting || !Settings.IsAutoWatchEnabled) return;
+            if (Controller.Busy) { _pendingAuto = on; return; }
+            _pendingAuto = null;
+
+            Controller.Refresh();
+            if (on && Controller.State != OutputState.Tv && Controller.State != OutputState.Mixed)
+            {
+                var mode = Settings.DefaultTvMode;
+                if (mode != null) _ = Controller.SwitchToTvAsync(mode, "automatic");
+            }
+            else if (!on && Controller.State != OutputState.Desktop)
+            {
+                _ = Controller.SwitchToDesktopAsync("automatic");
+            }
+        }
+
+        private void OnSettingsChanged()
+        {
+            RegisterHotkeys();
+            AutoStart.Apply(Settings.StartWithWindows);
+            ViewModel.RebuildTiles();
+            var key = BuildDetectionKey();
+            // Shut down background ADB watcher and adb server when ADB or Auto-Switch is turned off.
+            if (!Settings.UseAdb || !Settings.AutoSwitch)
+                Task.Run(() => Remote.Shutdown(force: false));
+            if (key != _detectionKey)
+            {
+                _detectionKey = key;
+                _pendingAuto = null;
+                _watcher?.Reset();
+                Controller.Refresh();
+            }
+            OnControllerChanged();
+        }
+
+        private void RegisterHotkeys()
+        {
+            if (_hotkeys == null) return;
+            _hotkeys.Clear();
+            if (!Settings.HotkeysEnabled) return;
+            _hotkeys.Register(Settings.DesktopHotkey, () => SwitchToDesktop("hotkey"));
+            foreach (var m in Settings.TvModes.Where(m => !string.IsNullOrWhiteSpace(m.Hotkey)))
+            {
+                var mode = m;
+                _hotkeys.Register(m.Hotkey, () => SwitchToTv(mode, "hotkey"));
+            }
+        }
+
+        // ---------- actions used by UI / tray ----------
+        public void SwitchToDesktop(string reason) => _ = Controller.SwitchToDesktopAsync(reason);
+        public void SwitchToTv(TvMode mode, string reason) => _ = Controller.SwitchToTvAsync(mode, reason, wakeTv: true);
+
+        public void ShowMainWindow()
+        {
+            if (IsExiting) return;
+            if (_window == null)
+            {
+                _window = new MainWindow(ViewModel);
+                _window.Closed += (_, _) => { _window = null; if (!IsExiting) TrimMemory(); };
+            }
+            Controller.Refresh();
+            _window.ShowAndActivate();
+        }
+
+        /// <summary>Reclaims memory of the closed window while the app idles in the tray.</summary>
+        private void TrimMemory()
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (IsExiting) return;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                NativeMethods.EmptyWorkingSet(System.Diagnostics.Process.GetCurrentProcess().Handle);
+            }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
+
+        public void ExitApp()
+        {
+            if (IsExiting) return;
+            IsExiting = true;
+            Logger.Info("AutoTVSwitch exited.");
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            _watcher?.Dispose();
+            try { Remote.Shutdown(force: true); } catch { }
+            _hotkeys?.Dispose();
+            _tray?.Dispose();
+            _window?.Close();
+            Shutdown();
+        }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            if (!IsExiting)
+            {
+                IsExiting = true;
+                _watcher?.Dispose();
+                if (Remote != null) { try { Remote.Shutdown(force: true); } catch { } }
+                _hotkeys?.Dispose();
+            }
+            _tray?.Dispose();
+            try { _showEvent?.Dispose(); } catch { }
+            try { _exitEvent?.Dispose(); } catch { }
+            try { _mutex?.ReleaseMutex(); } catch { }
+            try { _mutex?.Dispose(); } catch { }
+            base.OnExit(e);
+        }
+    }
+}

@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AutoTVSwitch/AutoTVSwitch.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AutoTVSwitch.Tests/AutoTVSwitch.Tests.csproj" />
+  </Folder>
+</Solution>

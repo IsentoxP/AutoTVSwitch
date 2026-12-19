@@ -1,0 +1,11 @@
+bin/
+obj/
+out/
+dist/
+publish/
+*.user
+*.suo
+.vs/
+.idea/
+*.swp
+CLAUDE.md
