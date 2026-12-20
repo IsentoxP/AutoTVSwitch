@@ -1,138 +1,225 @@
-# AutoTVSwitch
+<div align="center">
 
-A lightweight, calm **Liquid Glass** Windows system-tray app that seamlessly switches between your **desktop monitors** and a **connected TV** — preserving your exact multi-monitor layout, switching audio outputs & Windows HDR automatically, and optionally reacting when you select your PC's HDMI input on an **Android TV / Fire OS** television.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.png">
+  <img src="docs/images/hero-light.png" alt="AutoTVSwitch — A calm Liquid Glass Windows tray app for seamless Desktop ⇄ TV switching" width="100%">
+</picture>
 
-![AutoTVSwitch Overview](docs/overview.png)
+<br><br>
 
-## Why AutoTVSwitch?
+<p>
+  <a href="https://github.com/IsentoxP/AutoTVSwitch/releases/latest"><img src="https://img.shields.io/github/v/release/IsentoxP/AutoTVSwitch?style=flat-square&label=Release&color=3c414d&labelColor=14161b" alt="Latest Release"></a>
+  <a href="https://github.com/IsentoxP/AutoTVSwitch/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/IsentoxP/AutoTVSwitch/ci.yml?style=flat-square&label=CI%20Build&labelColor=14161b" alt="CI Build"></a>
+  <img src="https://img.shields.io/badge/Windows-10%2F11%20%C2%B7%20Standalone-353a45?style=flat-square&labelColor=14161b" alt="Windows 10/11 Standalone">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-444956?style=flat-square&labelColor=14161b" alt="GPL-3.0 License"></a>
+</p>
 
-Using a TV alongside a multi-monitor Windows PC is usually awkward:
+<p>
+  <a href="#features">Features</a> &nbsp;·&nbsp;
+  <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
+  <a href="#adb-automation">ADB Automation</a> &nbsp;·&nbsp;
+  <a href="#how-it-compares">Compare</a> &nbsp;·&nbsp;
+  <a href="#build-from-source">Build</a>
+</p>
 
-- Many modern Smart TVs keep HDMI hotplug alive and respond to ping even in standby, so simple Windows or network-ping triggers fail.
-- Existing TV companion apps focus on LG webOS and do not support Android TV / Fire OS.
-- Switching displays manually breaks monitor positions, primary display selection, identical dual-monitor setups, high refresh rates, HDR, or leaves audio stuck on your desk headset.
+<br>
 
-**AutoTVSwitch** solves this cleanly in a single standalone, zero-dependency Windows app (~50 MB RAM in the tray, zero external smart-home server required, works with **any TV brand** manually and adds automatic HDMI switching for Android TV / Fire OS).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/details-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/details-light.png">
+  <img src="docs/images/details-light.png" alt="AutoTVSwitch TV Mode Presets and Display, Audio & ADB Settings" width="100%">
+</picture>
 
-| Capability | AutoTVSwitch | Monitor Profile Switcher | DisplayFusion | LGTV Companion |
-|---|---|---|---|---|
-| Exact multi-monitor CCD restore (incl. identical models) | Yes (1-step) | Yes | Yes (Paid) | Partial |
-| Per-mode resolution, refresh rate & Windows HDR | Yes | Profiles | Yes (Paid) | No |
-| Automatic audio output switching (Desk ⇄ TV/AVR) | Yes | No | Yes (Paid) | No |
-| Launch app on switch (Steam Big Picture / Playnite) | Yes | No | Yes (Paid) | No |
-| Auto-switch on TV HDMI input (Android TV / Fire OS) | Yes (ADB) | No | No | LG webOS only |
-| Free & Open Source (GPL-3.0, zero telemetry) | Yes | Yes | Proprietary | Yes |
+</div>
+
+---
 
 ## Features
 
-- **Exact multi-monitor desktop restoration** via the Windows CCD API (`QueryDisplayConfig` / `SetDisplayConfig`): resolution, refresh rate, monitor coordinates, primary display, and identical dual-monitor models are restored cleanly in a single display transition.
-- **Custom TV mode presets** with per-mode resolution, refresh rate, **Windows HDR (`On` / `Off` / `Unchanged`)**, **optional launch app** (e.g. `steam://open/bigpicture` or `Playnite.FullscreenApp.exe`), icon, and global hotkeys:
+<table>
+  <tr>
+    <td width="50%" valign="top">
 
-  | Preset | Resolution | Refresh Rate | Default Hotkey |
-  |---|---|---|---|
-  | Standard | 3840 × 2160 | 60 Hz | `Ctrl+Alt+1` |
-  | Movies | 3840 × 2160 | 24 Hz | `Ctrl+Alt+2` |
-  | Sports / TV | 3840 × 2160 | 50 Hz | `Ctrl+Alt+3` |
-  | 120 Hz Gaming | 1920 × 1080 | 120 Hz | `Ctrl+Alt+4` |
-  | Desktop | Saved layout | Saved rates | `Ctrl+Alt+0` |
+### 🖥️ Exact Multi-Monitor Restore
 
-  *(48 Hz presets automatically fall back to 24 Hz if a TV does not advertise 48 Hz. Click any detected resolution chip under **Supported TV Display Modes** to add a preset in one click.)*
-- **Automatic Audio Output Switching:** optionally switch your default Windows playback device alongside your display (e.g. USB DAC / desk headphones on Desktop, HDMI TV or AVR on TV), with automatic retry while HDMI audio wakes up.
-- **Optional Android TV / Fire OS auto-switching via ADB:**
-  - Select your PC's HDMI input with the TV remote → Windows switches to your default TV mode in under a second.
-  - Press Home, switch to another input, or put the TV in standby → your desktop monitors and desktop audio come right back.
-  - Runs over a single persistent, event-driven ADB shell (`logcat` + low-frequency `dumpsys` heartbeat) using **~0.04% TV CPU and 0 wakelocks**, protected by standard ADB RSA authorization.
-  - **One-click Detect Input ID** in Settings — no manual CLI commands required.
-  - **On-demand ADB mode** if you prefer manual switching from the PC while still waking the TV and selecting HDMI automatically.
-- **Optional DLG (Dual Line Gate) automation** *(experimental, Fire OS / MediaTek TVs)*: toggles DLG on 60 Hz panels that support 1080p @ 120 Hz via DLG using a virtual USB HID keyboard (`hid`) and live logcat verification.
-- **Clean lifecycle:** closing the window frees WPF UI memory completely while staying in the tray. Exiting stops all ADB sessions and the local ADB server; Windows Job Objects guarantee no orphaned `adb.exe` processes survive even a forced termination. Use `AutoTVSwitch.exe --exit` to exit a running instance cleanly.
+- **Single-step CCD switching** — Uses Windows’ `QueryDisplayConfig` / `SetDisplayConfig` API to snapshot and restore exact monitor coordinates, primary display, and high refresh rates in one transition.
+- **Identical dual-monitor support** — Disambiguates identical monitor models via connector port UID so dual identical monitors are never dropped.
+- **Live layout preview** — Visualizes your active display topology directly on the Overview page.
+- **Global failsafe hotkey** — Press `Ctrl+Alt+0` anytime to jump straight back to your desktop monitors.
 
-| TV Modes | Settings |
-|---|---|
-| ![TV Modes](docs/modes.png) | ![Settings](docs/settings.png) |
+    </td>
+    <td width="50%" valign="top">
+
+### 🎬 TV Modes, HDR & Couch Gaming
+
+- **Custom TV presets** — Configure resolution, refresh rate (60 / 50 / 24 / 120 Hz), icon, and global hotkeys (`Ctrl+Alt+1..4`).
+- **Windows HDR per mode** — Automatically switch Windows HDR (`On` / `Off` / `Unchanged`) via the CCD Advanced Color API.
+- **Optional app launch** — Launch `steam://open/bigpicture`, `Playnite.FullscreenApp.exe`, or Kodi automatically when switching to TV.
+- **One-click mode detection** — Click any chip under *Supported TV Display Modes* to create a matching preset immediately.
+
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+
+### 🔊 Audio & Android TV / Fire OS ADB
+
+- **Automatic audio switching** — Switches the default Windows playback device alongside your display (e.g. USB DAC / desk headphones ⇄ HDMI TV / AVR) with automatic HDMI wake retry.
+- **Remote-driven HDMI auto-switch** — Select your PC’s HDMI input on an Android TV / Fire OS TV → Windows switches in under a second. Press Home or sleep → desktop monitors & audio return.
+- **~0.04% TV CPU, 0 wakelocks** — Single event-driven `logcat` ADB shell with RSA auth and 1-click **Detect Input ID** in Settings.
+- **Works offline with any TV** — ADB is off by default; manual switching works with LG, Samsung, Sony, or any HDMI display.
+
+    </td>
+    <td width="50%" valign="top">
+
+### 🪟 Calm Liquid Glass & Clean Lifecycle
+
+- **Smoked Crystal Liquid Glass UI** — Calm monochrome frosted glass aesthetic designed as a desktop companion to [clearTV](https://github.com/IsentoxP/clearTV).
+- **~50 MB RAM in the tray** — Closing the window destroys the WPF UI and trims working set completely while staying active in the system tray.
+- **Zero orphaned processes** — Windows Job Objects (`KILL_ON_JOB_CLOSE`) guarantee no stray `adb.exe` survives even a forced termination.
+- **Zero telemetry, zero NuGet deps** — Pure C# / WPF (.NET 10) standalone `.exe`, GPL-3.0 open source.
+
+    </td>
+  </tr>
+</table>
+
+---
 
 ## Quick Start
 
-1. Download `AutoTVSwitch.exe` from [Releases](../../releases) (or [build from source](#build-from-source)) and place it in a permanent folder such as `C:\Program Files\AutoTVSwitch`.
-   - *Note on Windows SmartScreen:* Because this is an independent open-source project without a paid code-signing certificate, Windows SmartScreen may show a warning on first run. Click **More info → Run anyway**, verify the SHA-256 checksum published on the Release page, or build directly from source below.
-2. Launch `AutoTVSwitch.exe`.
-3. Open **Settings**:
+1. **Download** `AutoTVSwitch.exe` from the [**Latest Release**](https://github.com/IsentoxP/AutoTVSwitch/releases/latest) (standalone single file — no .NET runtime required) and place it in a permanent folder such as `C:\Program Files\AutoTVSwitch`.
+2. **Launch** `AutoTVSwitch.exe` and open **Settings**:
    - Select your TV under **TV Display**.
-   - Make sure your desktop monitors are arranged the way you want in Windows, then click **Capture Current Layout**.
-   - *(Optional)* Select your **Desktop Audio Output** and **TV Audio Output** under **Audio Output Switching**.
-4. Switch anytime via **Quick Switch** tiles, the **system tray menu**, or **global hotkeys** (`Ctrl+Alt+0` is a handy failsafe to get back to your desktop monitors).
+   - Arrange your desktop monitors in Windows, then click **Capture Current Layout**.
+   - *(Optional)* Choose your **Desktop Audio Output** and **TV Audio Output** under **Audio Output Switching**.
+3. **Switch anytime** using Quick Switch glass tiles, the system tray menu, or global hotkeys:
 
-Settings and logs are stored in `%APPDATA%\AutoTVSwitch`.
+| Preset | Resolution | Refresh Rate | Default Hotkey |
+|---|---|---|---|
+| **Desktop** | Saved layout | Saved rates | `Ctrl+Alt+0` |
+| **Standard** | 3840 × 2160 | 60 Hz | `Ctrl+Alt+1` |
+| **Movies** | 3840 × 2160 | 24 Hz *(48 → 24 Hz fallback)* | `Ctrl+Alt+2` |
+| **Sports / TV** | 3840 × 2160 | 50 Hz | `Ctrl+Alt+3` |
+| **120 Hz Gaming** | 1920 × 1080 | 120 Hz | `Ctrl+Alt+4` |
 
-## Optional: Android TV / Fire OS Setup (ADB)
+> [!NOTE]
+> **Windows SmartScreen:** Because this is an independent open-source release without a paid code-signing certificate, SmartScreen may prompt on first run (*More info → Run anyway*). Every release includes a verified **SHA-256 checksum**, or you can [build directly from source](#build-from-source).
 
-ADB is **disabled by default** — AutoTVSwitch works completely offline for manual switching with any TV brand (LG, Samsung, Sony, Hisense, TCL, etc.).
+Settings and logs are stored locally in `%APPDATA%\AutoTVSwitch`. Run `AutoTVSwitch.exe --exit` to exit a running instance cleanly.
 
-If your TV runs **Android TV**, **Google TV**, or **Fire OS**, you can enable automatic HDMI detection and remote wake-up:
+---
 
-| Setting | Behavior |
+## ADB Automation
+
+ADB is **disabled by default** — AutoTVSwitch works completely offline with any TV brand. If your TV runs **Android TV**, **Google TV**, or **Fire OS**, you can enable automatic HDMI detection and remote wake-up:
+
+| Mode | Behavior |
 |---|---|
-| **Connect to TV via ADB: Off** *(default)* | No network connection, `adb.exe` is never started. Switch from the PC via tiles, tray menu, or hotkeys. |
-| **ADB On + Auto-Switch On** | Persistent event-driven ADB monitor. Selecting PC HDMI on the TV switches Windows automatically; pressing Home, changing inputs, or entering standby restores your monitors. |
-| **ADB On + Auto-Switch Off** | No background monitor. Connects via ADB briefly only during manual PC switches (to wake the TV, select HDMI, or toggle DLG), then disconnects and stops `adb`. |
+| **ADB Off** *(default)* | Offline manual switching via tiles, tray menu, or hotkeys; `adb.exe` is never started. |
+| **ADB On + Auto-Switch On** | Persistent event-driven ADB monitor (~0.04% TV CPU). Selecting PC HDMI on the TV switches Windows automatically; pressing Home, changing inputs, or sleeping restores your desktop. |
+| **ADB On + Auto-Switch Off** | On-demand only. Connects briefly during manual PC switches (to wake TV, select HDMI, or toggle DLG), then disconnects and stops `adb`. |
 
-### Setup Steps
+<details>
+<summary><b>📡 Step-by-step ADB setup (Android TV / Google TV / Fire OS)</b></summary>
 
-1. Install [Android Platform-Tools](https://developer.android.com/tools/releases/platform-tools) (e.g. `winget install Google.PlatformTools` or extract to `C:\platform-tools`). AutoTVSwitch finds `adb.exe` automatically via the app folder, `C:\platform-tools`, Android SDK, `PATH`, or WinGet — or browse to it directly in **Settings → TV Control (ADB)**.
-2. On your TV, enable **Developer Options → ADB Debugging** (network/wireless debugging).
-3. In AutoTVSwitch under **Settings → TV Control (ADB)**, enable **Connect to TV via ADB**, enter your TV's static LAN IP address, and click **Test Connection**. Accept the RSA authorization prompt on your TV screen on first connect.
-4. Set your **HDMI Port** (`1`–`4`), switch your TV to the PC HDMI input, and click **Detect Input ID** to auto-fill the **Input ID** suffix (e.g. `HW2` or `HW5`). Alternatively, you can check it manually via:
-   ```powershell
-   adb shell dumpsys tv_input | Select-String "inputId:"
-   ```
+<br>
 
-### Experimental: DLG (1080p @ 120 Hz) Automation
+1. Install [Android Platform-Tools](https://developer.android.com/tools/releases/platform-tools) (e.g. `winget install Google.PlatformTools` or extract to `C:\platform-tools`). AutoTVSwitch auto-detects `adb.exe` from the app folder, `C:\platform-tools`, Android SDK, `PATH`, or WinGet — or pick it via **Browse...** in Settings.
+2. On your TV, enable **Developer Options → ADB Debugging** (network debugging).
+3. In **Settings → TV Control (ADB)**, enable **Connect to TV via ADB**, enter your TV’s static LAN IP, and click **Test Connection** (accept the RSA prompt on your TV screen).
+4. Set your **HDMI Port** (`1`–`4`), switch your TV to the PC HDMI input, and click **Detect Input ID** to auto-fill the Input ID suffix (e.g. `HW2` or `HW5`).
 
-Some 4K 60 Hz MediaTek / Fire OS TVs support 1080p @ 120 Hz only when **DLG (Dual Line Gate)** is enabled in the TV's picture menu.
+*Manual fallback:*
+```powershell
+adb shell dumpsys tv_input | Select-String "inputId:"
+```
 
-- By default, all TV modes leave DLG set to **Unchanged**.
-- To enable automatic DLG switching for a preset, set its dropdown on the **TV Modes** page to `DLG: On` (and `DLG: Off` on 4K modes that require DLG off).
-- Menu positions vary by TV model and firmware. You can adjust `TvMenuPictureIndex` (0-based index of *Picture* in quick settings) and `TvMenuDlgIndex` (0-based index of *DLG* in the picture menu) in `%APPDATA%\AutoTVSwitch\settings.json`.
+</details>
+
+<details>
+<summary><b>⚡ Experimental: DLG (1080p @ 120 Hz) automation on Fire OS / MediaTek TVs</b></summary>
+
+<br>
+
+Some 4K 60 Hz MediaTek / Fire OS TVs unlock 1080p @ 120 Hz only when **DLG (Dual Line Gate)** is enabled in the TV’s picture menu.
+
+- By default, all modes leave DLG set to **Unchanged**.
+- Set `DLG: On` on your 120 Hz preset (and `DLG: Off` on 4K modes that require DLG off) on the **TV Modes** page.
+- Menu indices vary by TV firmware and can be tuned via `TvMenuPictureIndex` and `TvMenuDlgIndex` in `%APPDATA%\AutoTVSwitch\settings.json`.
+
+</details>
+
+---
+
+## How It Compares
+
+Many modern Smart TVs keep HDMI hotplug alive and respond to ping even in standby, breaking simple Windows or ping triggers — while existing TV tools focus solely on LG webOS or skip audio/HDR/multi-monitor precision.
+
+| Capability | AutoTVSwitch | Monitor Profile Switcher | DisplayFusion | LGTV Companion |
+|---|---|---|---|---|
+| Exact 1-step CCD restore (incl. identical dual monitors) | **Yes** | Yes | Paid | Partial |
+| Per-mode resolution, refresh rate & Windows HDR | **Yes** | Profiles | Paid | No |
+| Automatic Windows audio output switching | **Yes** | No | Paid | No |
+| Launch app on switch (Steam Big Picture / Playnite) | **Yes** | No | Paid | No |
+| Auto-switch on TV HDMI input (Android TV / Fire OS) | **Yes (ADB)** | No | No | LG webOS only |
+| Free & Open Source (GPL-3.0, zero telemetry) | **Yes** | Yes | Proprietary | Yes |
+
+---
 
 ## Build from Source
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download) on Windows.
+<details>
+<summary><b>🛠️ Compile, run unit tests & publish standalone executable (.NET 10 SDK)</b></summary>
+
+<br>
 
 ```powershell
-# Build & run unit tests
+# Build & run all 15 unit tests
 dotnet build AutoTVSwitch.slnx -c Release
 dotnet run --project tests/AutoTVSwitch.Tests/AutoTVSwitch.Tests.csproj -c Release --no-build
 
-# Publish standalone single-file executable
+# Publish standalone single-file executable (dist\AutoTVSwitch.exe)
 dotnet publish src\AutoTVSwitch\AutoTVSwitch.csproj -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o dist
 ```
 
-Output: `dist\AutoTVSwitch.exe` (self-contained, no .NET runtime installation required).
-
 > `EnableCompressionInSingleFile` is intentionally omitted: the binary is larger on disk, but uses ~75 MB less RAM at runtime.
 
-## Project Structure
+</details>
 
-```text
-├── src/AutoTVSwitch
-│   ├── Assets/           Calm Liquid Glass icon and on-TV ADB shell scripts (tv_poll.sh, tv_watch.sh, tv_dlg.sh)
-│   ├── Core/             Settings, switch controller, audio switcher, ADB remote, TV watcher, hotkeys, logger
-│   ├── Display/          Windows CCD API (QueryDisplayConfig / SetDisplayConfig, HDR) and GDI mode helper
-│   ├── Native/           Win32 P/Invoke structs & Job Object definitions
-│   ├── Themes/           Calm iOS-inspired Liquid Glass WPF theme
-│   └── UI/               Main window, view model, and smoked-glass system-tray icon
-├── tests/AutoTVSwitch.Tests
-│                         Unit tests for settings, ADB parsing, display disambiguation, modes, launch targets, hotkeys
-├── packaging/winget      Ready-to-submit WinGet package manifests
-├── tools/make-icon.ps1   Script used to generate Assets/app.ico
-└── docs/                 Screenshots and social preview for documentation
-```
+<details>
+<summary><b>📁 Project layout</b></summary>
+
+<br>
+
+| Path | Contents |
+|---|---|
+| `src/AutoTVSwitch/Core/` | Settings, switch controller, Core Audio switcher, ADB remote, TV watcher, hotkeys, logger |
+| `src/AutoTVSwitch/Display/` | Windows CCD API (`QueryDisplayConfig` / `SetDisplayConfig`, HDR) & GDI mode selector |
+| `src/AutoTVSwitch/Native/` | Win32 P/Invoke structs & Job Object definitions |
+| `src/AutoTVSwitch/Themes/` | Calm Smoked-Crystal iOS Liquid Glass WPF theme |
+| `src/AutoTVSwitch/UI/` | Main window, view model & smoked-glass system tray icon |
+| `src/AutoTVSwitch/Assets/` | App icon & on-TV ADB shell scripts (`tv_poll.sh`, `tv_watch.sh`, `tv_dlg.sh`) |
+| `tests/AutoTVSwitch.Tests/` | Unit tests for settings, display disambiguation, ADB parsing, launch targets & hotkeys |
+| `packaging/winget/` | Ready-to-submit WinGet 1.6.0 manifests |
+
+</details>
+
+---
 
 ## Related
 
 Using a Fire TV? Check out **[clearTV](https://github.com/IsentoxP/clearTV)** — a calm, ad-free Liquid Glass Fire TV home screen with reversible system debloat and on-device DNS filtering (no root required).
 
-## License
+<div align="center">
 
-[GNU General Public License v3.0](LICENSE)
+<br>
+
+<sub>
+  Released under the <a href="LICENSE">GNU GPL v3.0 License</a> &nbsp;·&nbsp;
+  Built for Windows 10 &amp; 11 with zero telemetry &nbsp;·&nbsp;
+  Companion to <a href="https://github.com/IsentoxP/clearTV">clearTV</a>
+</sub>
+
+</div>
