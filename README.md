@@ -116,6 +116,10 @@ Output: `dist\AutoTVSwitch.exe` (self-contained, no .NET runtime installation re
 └── docs/                 Screenshots for documentation
 ```
 
+## Related
+
+Using a Fire TV? Check out **[clearTV](https://github.com/IsentoxP/clearTV)** — a calm, ad-free Liquid Glass Fire TV home screen with reversible system debloat and on-device DNS filtering (no root required).
+
 ## License
 
 [GNU General Public License v3.0](LICENSE)
