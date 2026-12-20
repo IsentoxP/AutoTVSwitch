@@ -108,6 +108,13 @@ namespace AutoTVSwitch.UI
         public string Name { get; init; } = "";
     }
 
+    public sealed class AccentTintOption
+    {
+        public AccentTint Tint { get; init; }
+        public string Name { get; init; } = "";
+        public string SwatchHex { get; init; } = "#E6E8EC";
+    }
+
     public sealed class SupportedModeItem
     {
         public int Width { get; init; }
@@ -164,6 +171,25 @@ namespace AutoTVSwitch.UI
             new() { Mode = HdrMode.Off, Name = "HDR: Off" },
         };
         public HdrOption[] HdrChoices => HdrOptions;
+
+        public static HdrOption[] DesktopHdrOptions { get; } =
+        {
+            new() { Mode = HdrMode.Unchanged, Name = "Leave unchanged" },
+            new() { Mode = HdrMode.Off, Name = "Off (SDR)" },
+            new() { Mode = HdrMode.On, Name = "On (HDR)" },
+        };
+        public HdrOption[] DesktopHdrChoices => DesktopHdrOptions;
+
+        public static AccentTintOption[] AccentTintOptions { get; } =
+        {
+            new() { Tint = AccentTint.SmokedCrystal, Name = "Smoked Crystal (Default)", SwatchHex = "#E6E8EC" },
+            new() { Tint = AccentTint.Slate, Name = "Slate", SwatchHex = "#8FA4C2" },
+            new() { Tint = AccentTint.Petrol, Name = "Petrol", SwatchHex = "#6BA3A8" },
+            new() { Tint = AccentTint.WarmStone, Name = "Warm Stone", SwatchHex = "#C8BCA8" },
+        };
+        public AccentTintOption[] AccentTintChoices => AccentTintOptions;
+
+        public string VersionText => $"v{UpdateChecker.CurrentVersionText}";
 
         public MainViewModel(AppSettings settings, SwitchController controller)
         {
@@ -249,7 +275,8 @@ namespace AutoTVSwitch.UI
                 var x = a[i]; var y = b[i];
                 if (x.Id != y.Id || x.FriendlyName != y.FriendlyName || x.Connected != y.Connected ||
                     x.Active != y.Active || x.Width != y.Width || x.Height != y.Height ||
-                    x.RefreshRate != y.RefreshRate || x.X != y.X || x.Y != y.Y || x.GdiName != y.GdiName)
+                    x.RefreshRate != y.RefreshRate || x.X != y.X || x.Y != y.Y ||
+                    x.Orientation != y.Orientation || x.GdiName != y.GdiName)
                     return false;
             }
             return true;
@@ -397,11 +424,61 @@ namespace AutoTVSwitch.UI
         public string TvHdmiInputId { get => Settings.TvHdmiInputId; set { Settings.TvHdmiInputId = value.Trim(); Raise(); Changed(); } }
         public int TvHdmiPort { get => Settings.TvHdmiPort; set { Settings.TvHdmiPort = Math.Clamp(value, 1, 4); Raise(); Changed(); } }
         public bool WakeTvOnManualSwitch { get => Settings.WakeTvOnManualSwitch; set { Settings.WakeTvOnManualSwitch = value; Raise(); Changed(); } }
+        public bool ReturnTvHomeOnManualSwitch { get => Settings.ReturnTvHomeOnManualSwitch; set { Settings.ReturnTvHomeOnManualSwitch = value; Raise(); Changed(); } }
         public string AdbPath { get => Settings.AdbPath; set { Settings.AdbPath = value.Trim(); Raise(); Changed(); } }
+        public HdrOption DesktopHdr
+        {
+            get => DesktopHdrOptions.First(o => o.Mode == Settings.DesktopHdr);
+            set
+            {
+                if (value == null || Settings.DesktopHdr == value.Mode) return;
+                Settings.DesktopHdr = value.Mode;
+                Raise();
+                Changed();
+            }
+        }
+        public string DesktopReturnApp
+        {
+            get => Settings.DesktopReturnApp;
+            set
+            {
+                var v = (value ?? "").Trim();
+                if (Settings.DesktopReturnApp == v) return;
+                Settings.DesktopReturnApp = v;
+                Raise();
+                Changed();
+            }
+        }
+        public AccentTintOption SelectedAccentTint
+        {
+            get => AccentTintOptions.First(o => o.Tint == Settings.AccentTint);
+            set
+            {
+                if (value == null || Settings.AccentTint == value.Tint) return;
+                Settings.AccentTint = value.Tint;
+                Raise();
+                Changed();
+            }
+        }
         private string _adbTestResult = "";
         public string AdbTestResult { get => _adbTestResult; set => Set(ref _adbTestResult, value); }
         private bool _isTestingAdb;
         public bool IsTestingAdb { get => _isTestingAdb; set => Set(ref _isTestingAdb, value); }
+        private string _updateStatusText = "No background checks · queries GitHub Releases only on click";
+        public string UpdateStatusText { get => _updateStatusText; set => Set(ref _updateStatusText, value); }
+        private string _updateReleaseUrl = "";
+        public string UpdateReleaseUrl
+        {
+            get => _updateReleaseUrl;
+            set
+            {
+                if (Set(ref _updateReleaseUrl, value))
+                    Raise(nameof(HasUpdateAvailable));
+            }
+        }
+        public bool HasUpdateAvailable => !string.IsNullOrEmpty(UpdateReleaseUrl);
+        private bool _isCheckingUpdates;
+        public bool IsCheckingUpdates { get => _isCheckingUpdates; set => Set(ref _isCheckingUpdates, value); }
 
         public DisplayInfo? SelectedTv
         {

@@ -6,10 +6,12 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using AutoTVSwitch.Display;
+using AutoTVSwitch.Native;
 
 namespace AutoTVSwitch.Core
 {
     public enum OutputState { Unknown, Desktop, Tv, Mixed }
+    internal enum DesktopReturnKind { None, Launch, CloseProcess, MinimizeProcess }
 
     /// <summary>Coordinates switching between desktop monitors and the configured TV.</summary>
     public sealed class SwitchController
@@ -17,6 +19,8 @@ namespace AutoTVSwitch.Core
         private readonly Func<AppSettings> _settings;
         private readonly SemaphoreSlim _gate = new(1, 1);
         private volatile bool _busy;
+        private volatile bool _tvWokenByApp;
+        private long _lastTvWakeTicks;
 
         public OutputState State { get; private set; } = OutputState.Unknown;
         /// <summary>ID of the TV mode currently active (null if unknown or on desktop).</summary>
@@ -82,12 +86,34 @@ namespace AutoTVSwitch.Core
             return null;
         }
 
-        public Task SwitchToDesktopAsync(string reason) => RunAsync(() =>
+        /// <summary>Clears the manual TV-wake flag when the TV leaves HDMI or enters standby externally.</summary>
+        public void NotifyTvLeftHdmi()
+        {
+            _tvWokenByApp = false;
+            Interlocked.Exchange(ref _lastTvWakeTicks, 0);
+        }
+
+        public Task SwitchToDesktopAsync(string reason, bool returnTvHome = false) => RunAsync(() =>
         {
             var s = _settings();
             if (s.DesktopMonitors.Count == 0)
                 throw new DisplayException("No desktop monitors saved. Open Settings and capture your desktop layout first.");
+            bool wasOnTv = State is OutputState.Tv or OutputState.Mixed;
+            bool useRemote = _remote.IsConfigured && s.UseAdb;
+            bool wasWokenByApp = _tvWokenByApp;
+            long wakeTicks = Interlocked.Read(ref _lastTvWakeTicks);
+            bool wasRecentlyWoken = wakeTicks > 0 && (DateTime.UtcNow.Ticks - wakeTicks) < TimeSpan.FromSeconds(15).Ticks;
+            NotifyTvLeftHdmi();
+
             Logger.Info($"Switching to desktop ({reason})...");
+            Task<(bool ok, bool sent, string message)>? homeTask = null;
+            if (returnTvHome && useRemote && s.ReturnTvHomeOnManualSwitch)
+            {
+                // Run in parallel with the Windows display switch so the TV jumps straight to Home
+                // without lingering on a "No signal" screen, and an unreachable TV never delays PC monitors.
+                homeTask = Task.Run(() => _remote.ReturnToHome(wasWokenByApp, wasRecentlyWoken));
+            }
+
             var sw = System.Diagnostics.Stopwatch.StartNew();
             bool oneStep = DisplayManager.RestoreSavedConfig("desktop");
             if (!oneStep)
@@ -98,14 +124,57 @@ namespace AutoTVSwitch.Core
             long tTopo = sw.ElapsedMilliseconds;
             bool modes = DisplayManager.ApplyModes(s.DesktopMonitors.Select(m => new DisplayModeRequest
             {
-                Id = m.Id, Width = m.Width, Height = m.Height, RefreshRate = m.RefreshRate, X = m.X, Y = m.Y, Primary = m.Primary
+                Id = m.Id, Width = m.Width, Height = m.Height, RefreshRate = m.RefreshRate,
+                X = m.X, Y = m.Y, Orientation = m.Orientation, Primary = m.Primary
             }).ToList());
+
+            if (s.DesktopHdr != HdrMode.Unchanged)
+            {
+                Thread.Sleep(250);
+                bool enableHdr = s.DesktopHdr == HdrMode.On;
+                int changedCount = 0;
+                int okCount = 0;
+                string? lastErr = null;
+                foreach (var m in s.DesktopMonitors)
+                {
+                    var (hok, hchanged, hmsg) = DisplayManager.SetHdrState(m.Id, enableHdr);
+                    if (hok)
+                    {
+                        okCount++;
+                        if (hchanged) changedCount++;
+                    }
+                    else lastErr = hmsg;
+                }
+                if (changedCount > 0)
+                    Logger.Info($"Desktop HDR switched {(enableHdr ? "on" : "off")} ({changedCount} monitor{(changedCount == 1 ? "" : "s")}).");
+                else if (okCount == 0 && !string.IsNullOrEmpty(lastErr))
+                    Logger.Warn("Desktop HDR toggle skipped: " + lastErr);
+            }
+
             if (!string.IsNullOrWhiteSpace(s.DesktopAudioDeviceId))
             {
                 var (aok, achanged, amsg) = AudioManager.SetDefaultPlaybackDevice(s.DesktopAudioDeviceId, retryMs: 2500);
                 if (aok && achanged) Logger.Info(amsg);
                 else if (!aok) Logger.Warn("Audio switch skipped: " + amsg);
             }
+
+            if (wasOnTv && !string.IsNullOrWhiteSpace(s.DesktopReturnApp))
+                TryHandleDesktopReturn(s.DesktopReturnApp);
+
+            if (homeTask != null)
+            {
+                if (homeTask.Wait(2500))
+                {
+                    var (hok, hsent, hmsg) = homeTask.Result;
+                    if (hok && hsent) Logger.Info(hmsg);
+                    else if (!hok) Logger.Warn("Could not return TV to Home screen via ADB: " + hmsg);
+                }
+                else
+                {
+                    Logger.Warn("TV Home screen request is still finishing in the background.");
+                }
+            }
+
             Logger.Success($"Desktop monitors active ({sw.ElapsedMilliseconds / 1000.0:0.0} s; displays {tTopo / 1000.0:0.0} s{(oneStep ? ", single step" : "")}{(modes ? ", modes adjusted" : "")}).");
             return ("Desktop", "Desktop monitors are active.");
         });
@@ -121,7 +190,12 @@ namespace AutoTVSwitch.Core
             if (wakeTv && useRemote && s.WakeTvOnManualSwitch)
             {
                 Logger.Info($"Waking TV and selecting HDMI {s.TvHdmiPort}...");
-                if (!_remote.WakeAndSelectInput()) Logger.Warn("Could not wake TV via ADB: " + _remote.LastError);
+                if (_remote.WakeAndSelectInput())
+                {
+                    _tvWokenByApp = true;
+                    Interlocked.Exchange(ref _lastTvWakeTicks, DateTime.UtcNow.Ticks);
+                }
+                else Logger.Warn("Could not wake TV via ADB: " + _remote.LastError);
             }
 
             // Capture the current desktop configuration so returning to desktop is a single SetDisplayConfig call.
@@ -159,7 +233,8 @@ namespace AutoTVSwitch.Core
                 int offset = s.DesktopMonitors.Count == 0 ? 0 : s.DesktopMonitors.Max(m => m.X + m.Width);
                 requests.AddRange(s.DesktopMonitors.Select(m => new DisplayModeRequest
                 {
-                    Id = m.Id, Width = m.Width, Height = m.Height, RefreshRate = m.RefreshRate, X = m.X - offset, Y = m.Y
+                    Id = m.Id, Width = m.Width, Height = m.Height, RefreshRate = m.RefreshRate,
+                    X = m.X - offset, Y = m.Y, Orientation = m.Orientation
                 }));
             }
 
@@ -260,6 +335,80 @@ namespace AutoTVSwitch.Core
             return (s, "", false);
         }
 
+        internal static (DesktopReturnKind kind, string target) ParseDesktopReturnAction(string raw)
+        {
+            var s = (raw ?? "").Trim();
+            if (string.IsNullOrEmpty(s)) return (DesktopReturnKind.None, "");
+            if (s.StartsWith("close:", StringComparison.OrdinalIgnoreCase))
+            {
+                var proc = NormalizeProcessName(s[6..]);
+                return string.IsNullOrEmpty(proc) ? (DesktopReturnKind.None, "") : (DesktopReturnKind.CloseProcess, proc);
+            }
+            if (s.StartsWith("minimize:", StringComparison.OrdinalIgnoreCase))
+            {
+                var proc = NormalizeProcessName(s[9..]);
+                return string.IsNullOrEmpty(proc) ? (DesktopReturnKind.None, "") : (DesktopReturnKind.MinimizeProcess, proc);
+            }
+            return (DesktopReturnKind.Launch, s);
+        }
+
+        private static string NormalizeProcessName(string raw)
+        {
+            var trimmed = (raw ?? "").Trim().Trim('"');
+            if (string.IsNullOrEmpty(trimmed)) return "";
+            if (trimmed.Contains('\\') || trimmed.Contains('/'))
+                trimmed = Path.GetFileName(trimmed);
+            if (trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                trimmed = trimmed[..^4];
+            return trimmed.Trim();
+        }
+
+        private static void TryHandleDesktopReturn(string raw)
+        {
+            var (kind, target) = ParseDesktopReturnAction(raw);
+            switch (kind)
+            {
+                case DesktopReturnKind.Launch:
+                    TryLaunchApp(target);
+                    break;
+                case DesktopReturnKind.CloseProcess:
+                    try
+                    {
+                        var procs = Process.GetProcessesByName(target);
+                        int closed = 0;
+                        foreach (var p in procs)
+                        {
+                            try
+                            {
+                                if (p.CloseMainWindow()) closed++;
+                            }
+                            finally { p.Dispose(); }
+                        }
+                        if (closed > 0) Logger.Info($"Requested graceful close for {target} ({closed} window{(closed == 1 ? "" : "s")}).");
+                    }
+                    catch (Exception ex) { Logger.Warn($"Could not close \"{target}\": {ex.Message}"); }
+                    break;
+                case DesktopReturnKind.MinimizeProcess:
+                    try
+                    {
+                        var procs = Process.GetProcessesByName(target);
+                        int minimized = 0;
+                        foreach (var p in procs)
+                        {
+                            try
+                            {
+                                if (p.MainWindowHandle != IntPtr.Zero && NativeMethods.ShowWindow(p.MainWindowHandle, NativeMethods.SW_MINIMIZE))
+                                    minimized++;
+                            }
+                            finally { p.Dispose(); }
+                        }
+                        if (minimized > 0) Logger.Info($"Minimized {target} ({minimized} window{(minimized == 1 ? "" : "s")}).");
+                    }
+                    catch (Exception ex) { Logger.Warn($"Could not minimize \"{target}\": {ex.Message}"); }
+                    break;
+            }
+        }
+
         private static void TryLaunchApp(string target)
         {
             try
@@ -327,7 +476,8 @@ namespace AutoTVSwitch.Core
             {
                 Id = d.Id,
                 Name = string.IsNullOrWhiteSpace(d.FriendlyName) ? (d.Primary ? "Primary Monitor" : "Monitor") : d.FriendlyName,
-                Width = d.Width, Height = d.Height, RefreshRate = d.RefreshRate, X = d.X, Y = d.Y, Primary = d.Primary
+                Width = d.Width, Height = d.Height, RefreshRate = d.RefreshRate,
+                X = d.X, Y = d.Y, Orientation = d.Orientation, Primary = d.Primary
             }).OrderByDescending(m => m.Primary).ToList();
             DisplayManager.ClearSavedConfig("desktop");
             Logger.Success("Saved desktop layout: " + string.Join(", ", s.DesktopMonitors.Select(m => $"{m.Name} {m.Width}×{m.Height}@{m.RefreshRate}")));

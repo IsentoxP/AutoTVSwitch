@@ -24,12 +24,16 @@ namespace AutoTVSwitch.Tests
             Run("TvMode: ResolutionLabel formatting", TestResolutionLabel);
             Run("TvRemote: ParseState valid and malformed inputs", TestParseState);
             Run("TvRemote: ParseActiveInputId extracts HDMI input suffix", TestParseActiveInputId);
+            Run("TvRemote: ShouldSendHomeKey guards standby and streaming apps", TestShouldSendHomeKey);
             Run("TvRemote: ShellQuote escapes special characters", TestShellQuote);
             Run("DisplayManager: ParseShortId extracts EDID short id", TestParseShortId);
             Run("DisplayManager: AssignDisplayIds disambiguates identical monitors", TestAssignDisplayIds);
             Run("DisplayManager: SelectBestMode exact, near, progressive, and half-rate", TestSelectBestMode);
+            Run("DisplayManager: SelectBestModeForOrientation handles portrait rotation", TestSelectBestModeForOrientation);
             Run("SwitchController: MatchTvMode handles exact, preferred, and 48->24 Hz fallback", TestMatchTvMode);
             Run("SwitchController: ParseLaunchTarget handles URIs, quoted paths, and args", TestParseLaunchTarget);
+            Run("SwitchController: ParseDesktopReturnAction handles URI, close:, minimize:", TestParseDesktopReturnAction);
+            Run("UpdateChecker: ParseVersion and ParseReleaseJson compare semver safely", TestUpdateChecker);
             Run("HotkeyManager: TryParse and Format round-trip", TestHotkeyParseAndFormat);
 
             Console.WriteLine();
@@ -81,6 +85,11 @@ namespace AutoTVSwitch.Tests
             AssertEqual(false, d.StartMinimized, "StartMinimized should be disabled by default");
             AssertEqual("", d.DesktopAudioDeviceId, "Default DesktopAudioDeviceId should be empty");
             AssertEqual("", d.TvAudioDeviceId, "Default TvAudioDeviceId should be empty");
+            AssertEqual(true, d.WakeTvOnManualSwitch, "WakeTvOnManualSwitch should be true by default");
+            AssertEqual(true, d.ReturnTvHomeOnManualSwitch, "ReturnTvHomeOnManualSwitch should be true by default");
+            AssertEqual(HdrMode.Unchanged, d.DesktopHdr, "DesktopHdr should be Unchanged by default");
+            AssertEqual("", d.DesktopReturnApp, "DesktopReturnApp should be empty by default");
+            AssertEqual(AccentTint.SmokedCrystal, d.AccentTint, "AccentTint should default to SmokedCrystal");
             Assert(d.TvModes.Count == 4, "Should ship with 4 default TV modes");
             foreach (var m in d.TvModes)
             {
@@ -102,7 +111,7 @@ namespace AutoTVSwitch.Tests
                 DefaultTvModeId = "nonexistent",
                 DesktopMonitors = new List<MonitorSetting>
                 {
-                    new() { Id = "  MON1 ", Name = "", Width = 50, Height = 50, RefreshRate = 0 },
+                    new() { Id = "  MON1 ", Name = "", Width = 50, Height = 50, RefreshRate = 0, Orientation = 9 },
                     new() { Id = "  ", Name = "Ignored" }
                 },
                 TvModes = new List<TvMode>
@@ -122,6 +131,7 @@ namespace AutoTVSwitch.Tests
             AssertEqual(1, s.DesktopMonitors.Count, "DesktopMonitors count");
             AssertEqual("MON1", s.DesktopMonitors[0].Id, "Monitor Id trimmed");
             AssertEqual(320, s.DesktopMonitors[0].Width, "Monitor Width clamped");
+            AssertEqual(3, s.DesktopMonitors[0].Orientation, "Monitor Orientation clamped");
             AssertEqual(2, s.TvModes.Count, "TvModes count");
             Assert(s.TvModes[0].Id != s.TvModes[1].Id, "Duplicate TvMode IDs must be deduplicated");
             AssertEqual("New Mode", s.TvModes[0].Name, "Empty mode name fallback");
@@ -147,6 +157,14 @@ namespace AutoTVSwitch.Tests
                 original.TvAudioDeviceName = "HDMI TV";
                 original.TvModes[1].Hdr = HdrMode.On;
                 original.TvModes[3].LaunchApp = "steam://open/bigpicture";
+                original.ReturnTvHomeOnManualSwitch = false;
+                original.DesktopHdr = HdrMode.Off;
+                original.DesktopReturnApp = "steam://close/bigpicture";
+                original.AccentTint = AccentTint.Petrol;
+                original.DesktopMonitors.Add(new MonitorSetting
+                {
+                    Id = "MON2", Name = "Side Portrait", Width = 1080, Height = 1920, RefreshRate = 60, X = -1080, Y = 0, Orientation = 1
+                });
                 original.SaveTo(path);
 
                 var loaded = AppSettings.LoadFrom(path);
@@ -158,6 +176,13 @@ namespace AutoTVSwitch.Tests
                 AssertEqual("dev-tv", loaded.TvAudioDeviceId);
                 AssertEqual(HdrMode.On, loaded.TvModes[1].Hdr);
                 AssertEqual("steam://open/bigpicture", loaded.TvModes[3].LaunchApp);
+                AssertEqual(false, loaded.ReturnTvHomeOnManualSwitch);
+                AssertEqual(HdrMode.Off, loaded.DesktopHdr);
+                AssertEqual("steam://close/bigpicture", loaded.DesktopReturnApp);
+                AssertEqual(AccentTint.Petrol, loaded.AccentTint);
+                AssertEqual(1, loaded.DesktopMonitors.Count);
+                AssertEqual(1, loaded.DesktopMonitors[0].Orientation);
+                Assert(loaded.DesktopMonitors[0].Summary.Contains("Portrait (90°)"), "Portrait orientation in summary");
                 AssertEqual(AppSettings.CurrentVersion, loaded.Version);
             }
             finally { Directory.Delete(dir, true); }
@@ -240,6 +265,20 @@ namespace AutoTVSwitch.Tests
 
             Assert(TvRemote.ParseActiveInputId("no sessions here") == null, "No inputId returns null");
             Assert(TvRemote.ParseActiveInputId("") == null, "Empty returns null");
+        }
+
+        private static void TestShouldSendHomeKey()
+        {
+            var onHdmi = new TvState { Awake = true, OnHdmi = true };
+            var awakeOtherApp = new TvState { Awake = true, OnHdmi = false };
+            var asleep = new TvState { Awake = false, OnHdmi = false };
+
+            AssertEqual(true, TvRemote.ShouldSendHomeKey(onHdmi, false, false), "Awake on PC HDMI -> send Home");
+            AssertEqual(false, TvRemote.ShouldSendHomeKey(awakeOtherApp, false, false), "Streaming app / Home -> do not interrupt");
+            AssertEqual(true, TvRemote.ShouldSendHomeKey(awakeOtherApp, true, false), "Awake with active HDMI fallback -> send Home");
+            AssertEqual(true, TvRemote.ShouldSendHomeKey(awakeOtherApp, false, true), "Just woken to HDMI by app -> send Home");
+            AssertEqual(false, TvRemote.ShouldSendHomeKey(asleep, true, true), "Standby TV must never be woken");
+            AssertEqual(false, TvRemote.ShouldSendHomeKey(null, true, true), "Null state must not send Home");
         }
 
         private static void TestShellQuote()
@@ -335,6 +374,36 @@ namespace AutoTVSwitch.Tests
             Assert(mMissing == null, "Unsupported resolution");
         }
 
+        private static void TestSelectBestModeForOrientation()
+        {
+            // Windows enumerates native landscape 1920x1080 even when the monitor is mounted vertically.
+            var nativeModes = new List<DEVMODE>
+            {
+                MakeMode(1920, 1080, 60),
+                MakeMode(1920, 1080, 144)
+            };
+
+            // Portrait 90° (1080x1920) resolves via swapped native mode and sets oriented W/H + dmDisplayOrientation=1.
+            var portrait = DisplayManager.SelectBestModeForOrientation(nativeModes, 1080, 1920, 60, (int)NativeMethods.DMDO_90, out bool half);
+            Assert(portrait != null && !half, "Portrait mode should resolve");
+            AssertEqual(1080u, portrait!.Value.dmPelsWidth, "Portrait width");
+            AssertEqual(1920u, portrait.Value.dmPelsHeight, "Portrait height");
+            AssertEqual(60u, portrait.Value.dmDisplayFrequency, "Portrait Hz");
+            AssertEqual(NativeMethods.DMDO_90, portrait.Value.dmDisplayOrientation, "Portrait 90° orientation");
+
+            // Portrait 270° at 144 Hz
+            var portrait270 = DisplayManager.SelectBestModeForOrientation(nativeModes, 1080, 1920, 144, (int)NativeMethods.DMDO_270, out half);
+            Assert(portrait270 != null && portrait270.Value.dmDisplayOrientation == NativeMethods.DMDO_270 && portrait270.Value.dmDisplayFrequency == 144, "Portrait 270° @ 144 Hz");
+
+            // Landscape (orientation 0) must NOT match swapped portrait dimensions
+            var badLandscape = DisplayManager.SelectBestModeForOrientation(nativeModes, 1080, 1920, 60, (int)NativeMethods.DMDO_DEFAULT, out _);
+            Assert(badLandscape == null, "Landscape must not swap dimensions");
+
+            // Flipped 180° keeps landscape dimensions and sets DMDO_180
+            var flipped = DisplayManager.SelectBestModeForOrientation(nativeModes, 1920, 1080, 60, (int)NativeMethods.DMDO_180, out _);
+            Assert(flipped != null && flipped.Value.dmDisplayOrientation == NativeMethods.DMDO_180, "Flipped 180°");
+        }
+
         private static void TestMatchTvMode()
         {
             var modes = new List<TvMode>
@@ -371,6 +440,45 @@ namespace AutoTVSwitch.Tests
 
             var empty = SwitchController.ParseLaunchTarget("   ");
             AssertEqual("", empty.file, "Empty");
+        }
+
+        private static void TestParseDesktopReturnAction()
+        {
+            var uri = SwitchController.ParseDesktopReturnAction("steam://close/bigpicture");
+            AssertEqual(DesktopReturnKind.Launch, uri.kind, "URI kind");
+            AssertEqual("steam://close/bigpicture", uri.target, "URI target");
+
+            var close = SwitchController.ParseDesktopReturnAction("close:Playnite.FullscreenApp.exe");
+            AssertEqual(DesktopReturnKind.CloseProcess, close.kind, "Close kind");
+            AssertEqual("Playnite.FullscreenApp", close.target, "Close process name stripped");
+
+            var closePath = SwitchController.ParseDesktopReturnAction("CLOSE:\"C:\\Apps\\Kodi\\kodi.exe\"");
+            AssertEqual(DesktopReturnKind.CloseProcess, closePath.kind, "Close full path kind");
+            AssertEqual("kodi", closePath.target, "Close full path stripped");
+
+            var min = SwitchController.ParseDesktopReturnAction("minimize:Playnite.FullscreenApp");
+            AssertEqual(DesktopReturnKind.MinimizeProcess, min.kind, "Minimize kind");
+            AssertEqual("Playnite.FullscreenApp", min.target, "Minimize target");
+
+            var none = SwitchController.ParseDesktopReturnAction("close:   ");
+            AssertEqual(DesktopReturnKind.None, none.kind, "Empty close target");
+        }
+
+        private static void TestUpdateChecker()
+        {
+            AssertEqual(new Version(1, 2, 0), UpdateChecker.ParseVersion("v1.2.0"), "Standard tag");
+            AssertEqual(new Version(2, 0, 1), UpdateChecker.ParseVersion("2.0.1-beta.1"), "Pre-release tag");
+            Assert(UpdateChecker.ParseVersion("invalid") == null, "Invalid version");
+
+            var newerJson = """{"tag_name":"v1.3.0","html_url":"https://github.com/IsentoxP/AutoTVSwitch/releases/tag/v1.3.0"}""";
+            var newer = UpdateChecker.ParseReleaseJson(newerJson, new Version(1, 2, 0));
+            AssertEqual(UpdateStatus.UpdateAvailable, newer.Status, "Update available");
+            AssertEqual("1.3.0", newer.LatestVersion, "Latest version");
+            AssertEqual("https://github.com/IsentoxP/AutoTVSwitch/releases/tag/v1.3.0", newer.ReleaseUrl, "Release URL");
+
+            var same = UpdateChecker.ParseReleaseJson("""{"tag_name":"v1.2.0","html_url":"https://evil.example/phish"}""", new Version(1, 2, 0));
+            AssertEqual(UpdateStatus.UpToDate, same.Status, "Up to date");
+            Assert(UpdateChecker.IsSafeReleaseUrl(same.ReleaseUrl), "Unsafe release URL replaced with safe GitHub URL");
         }
 
         private static void TestHotkeyParseAndFormat()

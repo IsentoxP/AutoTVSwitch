@@ -343,11 +343,82 @@ namespace AutoTVSwitch.Core
                 {
                     if (!EnsureConnected()) return false;
                     int port = Math.Clamp(_settings().TvHdmiPort, 1, 4);
-                    var (code, _) = Run(8000, "-s", Serial, "shell",
-                        $"input keyevent KEYCODE_WAKEUP; sleep 1; input keyevent KEYCODE_TV_INPUT_HDMI_{port}");
+                    var cmd = st is { Awake: true }
+                        ? $"input keyevent KEYCODE_TV_INPUT_HDMI_{port}"
+                        : $"input keyevent KEYCODE_WAKEUP; sleep 1; input keyevent KEYCODE_TV_INPUT_HDMI_{port}";
+                    var (code, _) = Run(8000, "-s", Serial, "shell", cmd);
                     return code == 0;
                 }
                 catch (Exception ex) { LastError = ex.Message; return false; }
+            }
+        }
+
+        internal static bool ShouldSendHomeKey(TvState? state, bool hasAnyActiveHdmiSession, bool wasRecentlyWokenByApp)
+        {
+            if (state == null || !state.Awake) return false;
+            if (state.OnHdmi) return true;
+            return wasRecentlyWokenByApp || hasAnyActiveHdmiSession;
+        }
+
+        /// <summary>
+        /// Returns the TV to its Home screen via ADB when it is currently awake and on HDMI,
+        /// preventing the TV from staying stuck on a "No signal" HDMI screen after a manual switch back to Desktop.
+        /// </summary>
+        public (bool ok, bool sent, string message) ReturnToHome(bool wasWokenByApp = false, bool wasRecentlyWoken = false)
+        {
+            Interlocked.Increment(ref _pending);
+            try
+            {
+                TvState? st = null;
+                if (WatchRunning)
+                {
+                    var (ws, at) = WatchSnapshot;
+                    if (ws != null && ws.Awake && ws.OnHdmi && DateTime.UtcNow - at < TimeSpan.FromSeconds(10))
+                        st = ws;
+                }
+                st ??= Poll();
+                if (st == null)
+                    return (false, false, "TV is unreachable via ADB. " + LastError);
+                if (!st.Awake)
+                    return (true, false, "TV is in standby.");
+
+                bool anyHdmi = false;
+                if (!st.OnHdmi && wasWokenByApp && !wasRecentlyWoken)
+                {
+                    // Fallback for on-demand setups where TvHdmiInputId wasn't customized yet:
+                    // only treat as on-HDMI if dumpsys tv_input actually reports an active HDMI session
+                    // (never interrupt streaming apps like Netflix/YouTube).
+                    anyHdmi = !string.IsNullOrEmpty(DetectActiveInputId());
+                }
+
+                if (!ShouldSendHomeKey(st, anyHdmi, wasRecentlyWoken))
+                    return (true, false, "TV is not on PC HDMI input.");
+
+                lock (_sync)
+                {
+                    try
+                    {
+                        if (!EnsureConnected())
+                            return (false, false, "TV is unreachable via ADB. " + LastError);
+                        var (code, outp) = Run(5000, "-s", Serial, "shell", "input keyevent KEYCODE_HOME");
+                        if (code != 0)
+                        {
+                            LastError = outp.Trim();
+                            return (false, false, LastError);
+                        }
+                        LastError = "";
+                        return (true, true, "Returned TV to Home screen.");
+                    }
+                    catch (Exception ex)
+                    {
+                        LastError = ex.Message;
+                        return (false, false, ex.Message);
+                    }
+                }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _pending);
             }
         }
 

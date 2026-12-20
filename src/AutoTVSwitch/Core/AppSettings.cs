@@ -9,6 +9,7 @@ namespace AutoTVSwitch.Core
 {
     public enum DlgMode { Unchanged, On, Off }
     public enum HdrMode { Unchanged, On, Off }
+    public enum AccentTint { SmokedCrystal, Slate, Petrol, WarmStone }
 
     public sealed class MonitorSetting
     {
@@ -20,8 +21,21 @@ namespace AutoTVSwitch.Core
         public int X { get; set; }
         public int Y { get; set; }
         public bool Primary { get; set; }
+        public int Orientation { get; set; }
 
-        [JsonIgnore] public string Summary => $"{Width} × {Height} · {RefreshRate} Hz · Position {X}, {Y}{(Primary ? " · Primary" : "")}";
+        [JsonIgnore]
+        public string OrientationLabel => Orientation switch
+        {
+            1 => "Portrait (90°)",
+            2 => "Flipped (180°)",
+            3 => "Portrait (270°)",
+            _ => ""
+        };
+
+        [JsonIgnore]
+        public string Summary => $"{Width} × {Height} · {RefreshRate} Hz · Position {X}, {Y}" +
+                                 (string.IsNullOrEmpty(OrientationLabel) ? "" : $" · {OrientationLabel}") +
+                                 (Primary ? " · Primary" : "");
     }
 
     public sealed class TvMode
@@ -54,6 +68,7 @@ namespace AutoTVSwitch.Core
         public string TvHdmiInputId { get; set; } = "HW2";
         public int TvHdmiPort { get; set; } = 1;
         public bool WakeTvOnManualSwitch { get; set; } = true;
+        public bool ReturnTvHomeOnManualSwitch { get; set; } = true;
         public int TvMenuPictureIndex { get; set; } = 2;   // "Picture" entry in quick settings (0-based)
         public int TvMenuDlgIndex { get; set; } = 9;       // "DLG" entry in the picture menu (0-based)
 
@@ -64,6 +79,8 @@ namespace AutoTVSwitch.Core
         public List<TvMode> TvModes { get; set; } = new();
         public string DefaultTvModeId { get; set; } = "";
         public bool DisableMonitorsInTvMode { get; set; } = true;
+        public HdrMode DesktopHdr { get; set; } = HdrMode.Unchanged;
+        public string DesktopReturnApp { get; set; } = "";
 
         // Optional audio output switching
         public string DesktopAudioDeviceId { get; set; } = "";
@@ -71,12 +88,13 @@ namespace AutoTVSwitch.Core
         public string TvAudioDeviceId { get; set; } = "";
         public string TvAudioDeviceName { get; set; } = "";
 
-        // General
+        // General & appearance
         public bool StartWithWindows { get; set; } = false;
         public bool StartMinimized { get; set; } = false;
         public bool Notifications { get; set; } = true;
         public bool HotkeysEnabled { get; set; } = true;
         public string DesktopHotkey { get; set; } = "Ctrl+Alt+0";
+        public AccentTint AccentTint { get; set; } = AccentTint.SmokedCrystal;
 
         [JsonIgnore] public TvMode? DefaultTvMode => TvModes.FirstOrDefault(m => m.Id == DefaultTvModeId) ?? TvModes.FirstOrDefault();
         /// <summary>True when background ADB monitoring and automatic switching are active.</summary>
@@ -141,6 +159,9 @@ namespace AutoTVSwitch.Core
             TvName = string.IsNullOrWhiteSpace(TvName) ? "TV" : TvName.Trim();
             DesktopHotkey = (DesktopHotkey ?? "").Trim();
             DefaultTvModeId = (DefaultTvModeId ?? "").Trim();
+            DesktopReturnApp = (DesktopReturnApp ?? "").Trim();
+            if (!Enum.IsDefined(DesktopHdr)) DesktopHdr = HdrMode.Unchanged;
+            if (!Enum.IsDefined(AccentTint)) AccentTint = AccentTint.SmokedCrystal;
             DesktopAudioDeviceId = (DesktopAudioDeviceId ?? "").Trim();
             DesktopAudioDeviceName = (DesktopAudioDeviceName ?? "").Trim();
             TvAudioDeviceId = (TvAudioDeviceId ?? "").Trim();
@@ -156,6 +177,7 @@ namespace AutoTVSwitch.Core
                 m.Width = Math.Clamp(m.Width, 320, 16384);
                 m.Height = Math.Clamp(m.Height, 200, 16384);
                 m.RefreshRate = Math.Clamp(m.RefreshRate, 1, 1000);
+                m.Orientation = Math.Clamp(m.Orientation, 0, 3);
             }
 
             TvModes = (TvModes ?? new List<TvMode>()).Where(m => m != null).ToList();

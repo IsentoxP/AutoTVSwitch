@@ -21,10 +21,13 @@ namespace AutoTVSwitch.Display
         public int RefreshRate { get; init; }
         public int X { get; init; }
         public int Y { get; init; }
+        public int Orientation { get; init; }
         public bool Primary => Active && X == 0 && Y == 0;
 
         public string DisplayName => string.IsNullOrWhiteSpace(FriendlyName) ? Id : $"{FriendlyName} ({Id})";
-        public string Detail => Active ? $"{Width}×{Height} @ {RefreshRate} Hz · {GdiName}" : "inactive";
+        public string Detail => Active
+            ? $"{Width}×{Height} @ {RefreshRate} Hz{(Orientation is 1 or 3 ? " · Portrait" : Orientation == 2 ? " · 180°" : "")} · {GdiName}"
+            : "inactive";
         public override string ToString() => DisplayName;
     }
 
@@ -36,6 +39,7 @@ namespace AutoTVSwitch.Display
         public int RefreshRate { get; init; }
         public int X { get; init; }
         public int Y { get; init; }
+        public int Orientation { get; init; }
         public bool Primary { get; init; }
     }
 
@@ -164,7 +168,7 @@ namespace AutoTVSwitch.Display
             lock (Sync)
             {
                 var (paths, _) = Query(QDC_ALL_PATHS);
-                var raw = new List<(string shortId, string friendly, string devPath, bool connected, bool active, string? gdi, int w, int h, int hz, int x, int y)>();
+                var raw = new List<(string shortId, string friendly, string devPath, bool connected, bool active, string? gdi, int w, int h, int hz, int x, int y, int orientation)>();
                 var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 // Evaluate active targets first so an active output is never shadowed by an inactive duplicate entry.
                 var groups = paths
@@ -182,7 +186,7 @@ namespace AutoTVSwitch.Display
                     if (!string.IsNullOrEmpty(devPath) && !seenPaths.Add(devPath)) continue;
 
                     string? gdi = null;
-                    int w = 0, h = 0, hz = 0, x = 0, y = 0;
+                    int w = 0, h = 0, hz = 0, x = 0, y = 0, orientation = 0;
                     if (activePath is { } ap)
                     {
                         gdi = GetSourceGdiName(ap.sourceInfo.adapterId, ap.sourceInfo.id);
@@ -193,11 +197,12 @@ namespace AutoTVSwitch.Display
                             {
                                 w = (int)dm.dmPelsWidth; h = (int)dm.dmPelsHeight; hz = (int)dm.dmDisplayFrequency;
                                 x = dm.dmPositionX; y = dm.dmPositionY;
+                                orientation = (int)dm.dmDisplayOrientation;
                             }
                         }
                     }
 
-                    raw.Add((shortId, friendly, devPath, connected, activePath != null, gdi, w, h, hz, x, y));
+                    raw.Add((shortId, friendly, devPath, connected, activePath != null, gdi, w, h, hz, x, y, orientation));
                 }
 
                 var assignedIds = AssignDisplayIds(raw.Select(r => (r.shortId, r.devPath)).ToList());
@@ -209,7 +214,8 @@ namespace AutoTVSwitch.Display
                     {
                         Id = assignedIds[i], FriendlyName = r.friendly, DevicePath = r.devPath,
                         Connected = r.connected, Active = r.active, GdiName = r.gdi,
-                        Width = r.w, Height = r.h, RefreshRate = r.hz, X = r.x, Y = r.y
+                        Width = r.w, Height = r.h, RefreshRate = r.hz, X = r.x, Y = r.y,
+                        Orientation = r.orientation
                     });
                 }
                 return result;
@@ -369,15 +375,17 @@ namespace AutoTVSwitch.Display
                         continue;
                     }
                     // Already running the requested mode? Skip to avoid a needless screen blank.
+                    uint targetOrientation = (uint)Math.Clamp(r.Orientation, 0, 3);
                     var cur = DEVMODE.Create();
                     bool hasCur = EnumDisplaySettings(gdi, ENUM_CURRENT_SETTINGS, ref cur);
                     if (hasCur &&
                         cur.dmPelsWidth == r.Width && cur.dmPelsHeight == r.Height &&
                         Math.Abs((int)cur.dmDisplayFrequency - r.RefreshRate) <= 1 &&
-                        cur.dmPositionX == r.X && cur.dmPositionY == r.Y)
+                        cur.dmPositionX == r.X && cur.dmPositionY == r.Y &&
+                        cur.dmDisplayOrientation == targetOrientation)
                         continue;
 
-                    var dm = FindMode(gdi, r.Width, r.Height, r.RefreshRate, out bool halfRate);
+                    var dm = FindModeForOrientation(gdi, r.Width, r.Height, r.RefreshRate, (int)targetOrientation, out bool halfRate);
                     if (dm == null)
                     {
                         errors.Add($"{r.Id}: mode {r.Width}×{r.Height} @ {r.RefreshRate} Hz is not supported");
@@ -388,7 +396,8 @@ namespace AutoTVSwitch.Display
                     if (hasCur &&
                         cur.dmPelsWidth == mode.dmPelsWidth && cur.dmPelsHeight == mode.dmPelsHeight &&
                         cur.dmDisplayFrequency == mode.dmDisplayFrequency &&
-                        cur.dmPositionX == r.X && cur.dmPositionY == r.Y)
+                        cur.dmPositionX == r.X && cur.dmPositionY == r.Y &&
+                        cur.dmDisplayOrientation == mode.dmDisplayOrientation)
                         continue;
 
                     if (halfRate)
@@ -396,7 +405,7 @@ namespace AutoTVSwitch.Display
 
                     mode.dmPositionX = r.X;
                     mode.dmPositionY = r.Y;
-                    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_POSITION;
+                    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_POSITION | DM_DISPLAYORIENTATION;
                     uint flags = CDS_UPDATEREGISTRY | CDS_NORESET | (r.Primary ? CDS_SET_PRIMARY : 0);
                     int res = ChangeDisplaySettingsEx(gdi, ref mode, IntPtr.Zero, flags, IntPtr.Zero);
                     if (res != DISP_CHANGE_SUCCESSFUL) errors.Add($"{r.Id}: ChangeDisplaySettings error {res}");
@@ -415,10 +424,42 @@ namespace AutoTVSwitch.Display
         /// <summary>Receives non-fatal notes (e.g. a substituted refresh rate).</summary>
         public static Action<string>? Warning;
 
-        private static DEVMODE? FindMode(string gdi, int w, int h, int hz, out bool substitutedHalfRate)
+        private static DEVMODE? FindModeForOrientation(string gdi, int w, int h, int hz, int orientation, out bool substitutedHalfRate)
         {
-            var all = EnumModes(gdi).Where(m => m.dmPelsWidth == w && m.dmPelsHeight == h).ToList();
-            return SelectBestMode(all, w, h, hz, out substitutedHalfRate);
+            var all = EnumModes(gdi).ToList();
+            return SelectBestModeForOrientation(all, w, h, hz, orientation, out substitutedHalfRate);
+        }
+
+        /// <summary>
+        /// Selects the best DEVMODE for a target resolution, refresh rate, and display orientation.
+        /// For 90° / 270° portrait modes, Windows enumerates native landscape resolutions (H×W) while
+        /// ChangeDisplaySettingsEx expects oriented dimensions (W×H) alongside dmDisplayOrientation.
+        /// </summary>
+        internal static DEVMODE? SelectBestModeForOrientation(IReadOnlyList<DEVMODE> candidates, int w, int h, int hz, int orientation, out bool substitutedHalfRate)
+        {
+            int clampedOrientation = Math.Clamp(orientation, 0, 3);
+            var direct = SelectBestMode(candidates, w, h, hz, out substitutedHalfRate);
+            if (direct != null)
+            {
+                var mode = direct.Value;
+                mode.dmDisplayOrientation = (uint)clampedOrientation;
+                return mode;
+            }
+
+            if (clampedOrientation is (int)DMDO_90 or (int)DMDO_270 && w != h)
+            {
+                var swapped = SelectBestMode(candidates, h, w, hz, out substitutedHalfRate);
+                if (swapped != null)
+                {
+                    var mode = swapped.Value;
+                    mode.dmPelsWidth = (uint)w;
+                    mode.dmPelsHeight = (uint)h;
+                    mode.dmDisplayOrientation = (uint)clampedOrientation;
+                    return mode;
+                }
+            }
+
+            return null;
         }
 
         internal static DEVMODE? SelectBestMode(IReadOnlyList<DEVMODE> candidates, int w, int h, int hz, out bool substitutedHalfRate)

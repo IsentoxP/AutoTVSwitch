@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using AutoTVSwitch.Core;
 using AutoTVSwitch.Native;
@@ -108,6 +109,20 @@ namespace AutoTVSwitch.UI
             }
             m.Items.Add(new ToolStripSeparator());
 
+            var audioMenu = new ToolStripMenuItem("Audio Output");
+            if (audioMenu.DropDown is ToolStripDropDownMenu audioDropDown)
+            {
+                audioDropDown.ShowImageMargin = false;
+                audioDropDown.ShowCheckMargin = true;
+                audioDropDown.Font = _menuFont;
+                audioDropDown.Padding = new Padding(4);
+            }
+            // Placeholder ensures Windows renders the submenu arrow before DropDownOpening enumerates Core Audio.
+            audioMenu.DropDownItems.Add(new ToolStripMenuItem("Loading...") { Enabled = false, ForeColor = Color.FromArgb(140, 150, 170) });
+            audioMenu.DropDownOpening += (_, _) => PopulateAudioSubmenu(audioMenu);
+            m.Items.Add(audioMenu);
+            m.Items.Add(new ToolStripSeparator());
+
             if (s.UseAdb)
             {
                 var auto = new ToolStripMenuItem("Auto-switch on HDMI change") { Checked = s.AutoSwitch };
@@ -130,6 +145,46 @@ namespace AutoTVSwitch.UI
             m.Items.Add(exit);
 
             foreach (ToolStripItem i in m.Items) { i.ForeColor = i == header ? i.ForeColor : Color.FromArgb(235, 238, 245); i.Padding = new Padding(2, 4, 2, 4); }
+        }
+
+        private void PopulateAudioSubmenu(ToolStripMenuItem audioMenu)
+        {
+            while (audioMenu.DropDownItems.Count > 0)
+            {
+                var old = audioMenu.DropDownItems[0];
+                audioMenu.DropDownItems.RemoveAt(0);
+                old.Dispose();
+            }
+
+            var devices = AudioManager.GetPlaybackDevices(includeUnplugged: false);
+            if (devices.Count == 0)
+            {
+                audioMenu.DropDownItems.Add(new ToolStripMenuItem("No active playback devices")
+                {
+                    Enabled = false,
+                    ForeColor = Color.FromArgb(140, 150, 170),
+                    Padding = new Padding(2, 4, 2, 4)
+                });
+                return;
+            }
+
+            foreach (var dev in devices)
+            {
+                var captured = dev;
+                var item = new ToolStripMenuItem(EscapeMnemonic(dev.Name))
+                {
+                    Checked = dev.IsDefault,
+                    ForeColor = Color.FromArgb(235, 238, 245),
+                    Padding = new Padding(2, 4, 2, 4)
+                };
+                item.Click += (_, _) => Task.Run(() =>
+                {
+                    var (ok, changed, msg) = AudioManager.SetDefaultPlaybackDevice(captured.Id, retryMs: 0);
+                    if (ok && changed) Logger.Info(msg);
+                    else if (!ok) Logger.Warn("Quick audio switch failed: " + msg);
+                });
+                audioMenu.DropDownItems.Add(item);
+            }
         }
 
         private static Icon CreateIcon(bool tv)
@@ -207,6 +262,12 @@ namespace AutoTVSwitch.UI
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 float cx = r.Left + r.Width / 2f, cy = r.Top + r.Height / 2f;
                 e.Graphics.DrawLines(pen, new[] { new PointF(cx - 5, cy), new PointF(cx - 1.5f, cy + 3.5f), new PointF(cx + 5, cy - 4) });
+            }
+
+            protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+            {
+                e.ArrowColor = Color.FromArgb(182, 188, 200);
+                base.OnRenderArrow(e);
             }
 
             protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)

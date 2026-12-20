@@ -2,13 +2,13 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 
 PackageIdentifier: IsentoxP.AutoTVSwitch
-PackageVersion: 1.1.0
+PackageVersion: 1.2.0
 InstallerType: portable
 Commands:
 - autotvswitch
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/IsentoxP/AutoTVSwitch/releases/download/v1.1.0/AutoTVSwitch.exe
-  InstallerSha256: 007C98CCE1E23C172B6C691037ADA984DE712926F98CFD9D409D7512377A7A31
+  InstallerUrl: https://github.com/IsentoxP/AutoTVSwitch/releases/download/v1.2.0/AutoTVSwitch.exe
+  InstallerSha256: 460283C1BC5F1EB24EAA788DD1EF9F5BDFA572219C8316C6A390236C4D21BE3C
 ManifestType: installer
 ManifestVersion: 1.6.0

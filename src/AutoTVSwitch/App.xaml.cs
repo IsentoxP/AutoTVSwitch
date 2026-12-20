@@ -26,6 +26,7 @@ namespace AutoTVSwitch
         private MainWindow? _window;
         private (bool, bool, string, string) _detectionKey;
         private bool _lastAutoStart;
+        private AccentTint _lastAccentTint;
         private int _displayEventSeq;
 
         public AppSettings Settings { get; private set; } = null!;
@@ -79,6 +80,8 @@ namespace AutoTVSwitch
             Settings = AppSettings.Load();
             if (!System.IO.File.Exists(System.IO.Path.Combine(AppSettings.Folder, "settings.json")))
                 Settings.Save();
+            _lastAccentTint = Settings.AccentTint;
+            ThemeManager.Apply(Settings.AccentTint);
             Remote = new TvRemote(() => Settings);
             Controller = new SwitchController(() => Settings, Remote);
             Controller.Changed += OnControllerChangedBackground;
@@ -177,6 +180,7 @@ namespace AutoTVSwitch
             Logger.Info(on
                 ? $"TV switched to HDMI {Settings.TvHdmiPort}."
                 : "TV entered standby or left PC HDMI input.");
+            if (!on) Controller.NotifyTvLeftHdmi();
             ApplyAutoSwitch(on);
         }
 
@@ -219,6 +223,12 @@ namespace AutoTVSwitch
                 _lastAutoStart = Settings.StartWithWindows;
                 AutoStart.Apply(Settings.StartWithWindows);
             }
+            if (_lastAccentTint != Settings.AccentTint)
+            {
+                _lastAccentTint = Settings.AccentTint;
+                ThemeManager.Apply(Settings.AccentTint);
+                _window?.RefreshWindowStyle();
+            }
             ViewModel.RebuildTiles();
             var key = BuildDetectionKey();
             // Shut down background ADB watcher and adb server when ADB or Auto-Switch is turned off.
@@ -248,7 +258,7 @@ namespace AutoTVSwitch
         }
 
         // ---------- actions used by UI / tray ----------
-        public void SwitchToDesktop(string reason) => _ = Controller.SwitchToDesktopAsync(reason);
+        public void SwitchToDesktop(string reason) => _ = Controller.SwitchToDesktopAsync(reason, returnTvHome: true);
         public void SwitchToTv(TvMode mode, string reason) => _ = Controller.SwitchToTvAsync(mode, reason, wakeTv: true);
 
         public void ShowMainWindow()

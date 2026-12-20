@@ -25,6 +25,37 @@
   <SolidColorBrush x:Key="Red" Color="#FF5449" />
   <SolidColorBrush x:Key="RedSoft" Color="#28FF5449" />
 
+  <!-- Default Smoked-Crystal Backdrop & Ambient Orbs (updated dynamically by ThemeManager) -->
+  <LinearGradientBrush x:Key="WindowBackdropBg" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#0A0B0E" Offset="0" />
+    <GradientStop Color="#111317" Offset="0.5" />
+    <GradientStop Color="#0C0D10" Offset="1" />
+  </LinearGradientBrush>
+
+  <RadialGradientBrush x:Key="OrbTopLeft" Center="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+    <GradientStop Color="#2CFFFFFF" Offset="0" />
+    <GradientStop Color="#12D4D8E0" Offset="0.48" />
+    <GradientStop Color="#000B0C0F" Offset="1" />
+  </RadialGradientBrush>
+
+  <RadialGradientBrush x:Key="OrbTopRight" Center="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+    <GradientStop Color="#1EECEAE4" Offset="0" />
+    <GradientStop Color="#0CC8C5BE" Offset="0.5" />
+    <GradientStop Color="#000B0C0F" Offset="1" />
+  </RadialGradientBrush>
+
+  <RadialGradientBrush x:Key="OrbBottomLeft" Center="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+    <GradientStop Color="#1CCCD2DC" Offset="0" />
+    <GradientStop Color="#0A9AA2B0" Offset="0.54" />
+    <GradientStop Color="#000B0C0F" Offset="1" />
+  </RadialGradientBrush>
+
+  <RadialGradientBrush x:Key="OrbBottomRight" Center="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+    <GradientStop Color="#1AFFFFFF" Offset="0" />
+    <GradientStop Color="#0AB8BDC8" Offset="0.55" />
+    <GradientStop Color="#000B0C0F" Offset="1" />
+  </RadialGradientBrush>
+
   <!-- Neutral Smoked & Crystal Liquid Glass Surface Fills -->
   <LinearGradientBrush x:Key="GlassCardBg" StartPoint="0,0" EndPoint="1,1">
     <GradientStop Color="#1BFFFFFF" Offset="0" />
@@ -385,8 +416,8 @@
               <Setter TargetName="Bd" Property="Opacity" Value="0.82" />
             </Trigger>
             <DataTrigger Binding="{Binding IsActive}" Value="True">
-              <Setter TargetName="Bd" Property="Background" Value="{StaticResource TileActiveBg}" />
-              <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource GlassBorderActive}" />
+              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TileActiveBg}" />
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource GlassBorderActive}" />
               <Setter TargetName="Bd" Property="BorderThickness" Value="1.4" />
               <Setter TargetName="Bd" Property="Padding" Value="16.6,14.6" />
               <Setter TargetName="Bd" Property="Effect">
@@ -427,7 +458,7 @@
               <Setter Property="Foreground" Value="{StaticResource Text}" />
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Bd" Property="Background" Value="{StaticResource NavActiveBg}" />
+              <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavActiveBg}" />
               <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource GlassBorderHover}" />
               <Setter TargetName="NavIcon" Property="Foreground" Value="{StaticResource Text}" />
               <Setter Property="Foreground" Value="{StaticResource Text}" />

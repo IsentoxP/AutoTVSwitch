@@ -173,14 +173,20 @@ namespace AutoTVSwitch.Native
 
         public const int ENUM_CURRENT_SETTINGS = -1;
         public const uint DM_POSITION = 0x20;
+        public const uint DM_DISPLAYORIENTATION = 0x80;
         public const uint DM_PELSWIDTH = 0x80000;
         public const uint DM_PELSHEIGHT = 0x100000;
         public const uint DM_DISPLAYFREQUENCY = 0x400000;
         public const uint DM_INTERLACED = 0x2;
+        public const uint DMDO_DEFAULT = 0;
+        public const uint DMDO_90 = 1;
+        public const uint DMDO_180 = 2;
+        public const uint DMDO_270 = 3;
         public const uint CDS_UPDATEREGISTRY = 0x1;
         public const uint CDS_SET_PRIMARY = 0x10;
         public const uint CDS_NORESET = 0x10000000;
         public const int DISP_CHANGE_SUCCESSFUL = 0;
+        public const int SW_MINIMIZE = 6;
 
         public const int WM_HOTKEY = 0x0312;
         public const uint MOD_ALT = 0x1;
@@ -232,6 +238,9 @@ namespace AutoTVSwitch.Native
 
         [DllImport("user32.dll")]
         public static extern bool DestroyIcon(IntPtr handle);
+
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
         [DllImport("psapi.dll")]
         public static extern bool EmptyWorkingSet(IntPtr hProcess);

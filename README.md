@@ -43,7 +43,7 @@
 
 ### 🖥️ Exact Multi-Monitor Restore
 
-- **Single-step CCD switching** — Uses Windows’ `QueryDisplayConfig` / `SetDisplayConfig` API to snapshot and restore exact monitor coordinates, primary display, and high refresh rates in one transition.
+- **Single-step CCD switching** — Uses Windows’ `QueryDisplayConfig` / `SetDisplayConfig` API to snapshot and restore exact monitor coordinates, portrait/vertical orientations, primary display, and high refresh rates in one transition.
 - **Identical dual-monitor support** — Disambiguates identical monitor models via connector port UID so dual identical monitors are never dropped.
 - **Live layout preview** — Visualizes your active display topology directly on the Overview page.
 - **Global failsafe hotkey** — Press `Ctrl+Alt+0` anytime to jump straight back to your desktop monitors.
@@ -54,8 +54,8 @@
 ### 🎬 TV Modes, HDR & Couch Gaming
 
 - **Custom TV presets** — Configure resolution, refresh rate (60 / 50 / 24 / 120 Hz), icon, and global hotkeys (`Ctrl+Alt+1..4`).
-- **Windows HDR per mode** — Automatically switch Windows HDR (`On` / `Off` / `Unchanged`) via the CCD Advanced Color API.
-- **Optional app launch** — Launch `steam://open/bigpicture`, `Playnite.FullscreenApp.exe`, or Kodi automatically when switching to TV.
+- **Windows HDR per mode & desktop return** — Automatically switch Windows HDR (`On` / `Off` / `Unchanged`) on TV modes and optionally restore Desktop HDR/SDR when returning to your monitors.
+- **Launch & desktop return actions** — Launch `steam://open/bigpicture`, `Playnite.FullscreenApp.exe`, or Kodi on TV switch, and optionally run `steam://close/bigpicture` or `close:` / `minimize:` an app on Desktop return.
 - **One-click mode detection** — Click any chip under *Supported TV Display Modes* to create a matching preset immediately.
 
     </td>
@@ -65,8 +65,8 @@
 
 ### 🔊 Audio & Android TV / Fire OS ADB
 
-- **Automatic audio switching** — Switches the default Windows playback device alongside your display (e.g. USB DAC / desk headphones ⇄ HDMI TV / AVR) with automatic HDMI wake retry.
-- **Remote-driven HDMI auto-switch** — Select your PC’s HDMI input on an Android TV / Fire OS TV → Windows switches in under a second. Press Home or sleep → desktop monitors & audio return.
+- **Automatic & quick tray audio switching** — Switches the default Windows playback device alongside your display (e.g. USB DAC / desk headphones ⇄ HDMI TV / AVR) with automatic HDMI wake retry, plus an **Audio Output** submenu right in the system tray.
+- **Remote-driven HDMI & Home sync** — Select your PC’s HDMI input on an Android TV / Fire OS TV → Windows switches in under a second. Press Home or sleep → desktop monitors & audio return. Switch back to Desktop manually from the PC → TV returns directly to its Home screen instead of showing "No signal".
 - **~0.04% TV CPU, 0 wakelocks** — Single event-driven `logcat` ADB shell with RSA auth and 1-click **Detect Input ID** in Settings.
 - **Works offline with any TV** — ADB is off by default; manual switching works with LG, Samsung, Sony, or any HDMI display.
 
@@ -75,10 +75,10 @@
 
 ### 🪟 Calm Liquid Glass & Clean Lifecycle
 
-- **Smoked Crystal Liquid Glass UI** — Calm monochrome frosted glass aesthetic designed as a desktop companion to [clearTV](https://github.com/IsentoxP/clearTV).
+- **Smoked Crystal Liquid Glass UI** — Calm monochrome frosted glass aesthetic designed as a desktop companion to [clearTV](https://github.com/IsentoxP/clearTV), with optional calm accent tints (*Slate*, *Petrol*, *Warm Stone*).
 - **~50 MB RAM in the tray** — Closing the window destroys the WPF UI and trims working set completely while staying active in the system tray.
 - **Zero orphaned processes** — Windows Job Objects (`KILL_ON_JOB_CLOSE`) guarantee no stray `adb.exe` survives even a forced termination.
-- **Zero telemetry, zero NuGet deps** — Pure C# / WPF (.NET 10) standalone `.exe`, GPL-3.0 open source.
+- **Zero telemetry, zero NuGet deps** — Pure C# / WPF (.NET 10) standalone `.exe` with optional manual-only *Check for Updates*, GPL-3.0 open source.
 
     </td>
   </tr>
@@ -175,7 +175,7 @@ Many modern Smart TVs keep HDMI hotplug alive and respond to ping even in standb
 <br>
 
 ```powershell
-# Build & run all 15 unit tests
+# Build & run all 19 unit tests
 dotnet build AutoTVSwitch.slnx -c Release
 dotnet run --project tests/AutoTVSwitch.Tests/AutoTVSwitch.Tests.csproj -c Release --no-build
 

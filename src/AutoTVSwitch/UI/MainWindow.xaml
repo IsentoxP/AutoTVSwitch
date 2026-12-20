@@ -18,58 +18,22 @@
   <!-- Root container with maximize-safe padding -->
   <Grid x:Name="RootGrid">
     <!-- ================= Calm Smoked-Obsidian & Pearl-Mist Backdrop (iOS 26 x clearTV) ================= -->
-    <Grid IsHitTestVisible="False" ClipToBounds="True">
-      <Grid.Background>
-        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-          <GradientStop Color="#0A0B0E" Offset="0" />
-          <GradientStop Color="#111317" Offset="0.5" />
-          <GradientStop Color="#0C0D10" Offset="1" />
-        </LinearGradientBrush>
-      </Grid.Background>
-
+    <Grid IsHitTestVisible="False" ClipToBounds="True" Background="{DynamicResource WindowBackdropBg}">
       <!-- Top-left soft platinum studio light -->
-      <Ellipse Width="760" Height="600" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-220,-240,0,0">
-        <Ellipse.Fill>
-          <RadialGradientBrush Center="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
-            <GradientStop Color="#2CFFFFFF" Offset="0" />
-            <GradientStop Color="#12D4D8E0" Offset="0.48" />
-            <GradientStop Color="#000B0C0F" Offset="1" />
-          </RadialGradientBrush>
-        </Ellipse.Fill>
-      </Ellipse>
+      <Ellipse Width="760" Height="600" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-220,-240,0,0"
+               Fill="{DynamicResource OrbTopLeft}" />
 
       <!-- Top-right subtle warm alabaster mist -->
-      <Ellipse Width="720" Height="560" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-200,-180,0">
-        <Ellipse.Fill>
-          <RadialGradientBrush Center="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
-            <GradientStop Color="#1EECEAE4" Offset="0" />
-            <GradientStop Color="#0CC8C5BE" Offset="0.5" />
-            <GradientStop Color="#000B0C0F" Offset="1" />
-          </RadialGradientBrush>
-        </Ellipse.Fill>
-      </Ellipse>
+      <Ellipse Width="720" Height="560" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-200,-180,0"
+               Fill="{DynamicResource OrbTopRight}" />
 
       <!-- Bottom-left quiet silver-slate diffusion -->
-      <Ellipse Width="640" Height="500" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-140,0,0,-210">
-        <Ellipse.Fill>
-          <RadialGradientBrush Center="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
-            <GradientStop Color="#1CCCD2DC" Offset="0" />
-            <GradientStop Color="#0A9AA2B0" Offset="0.54" />
-            <GradientStop Color="#000B0C0F" Offset="1" />
-          </RadialGradientBrush>
-        </Ellipse.Fill>
-      </Ellipse>
+      <Ellipse Width="640" Height="500" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-140,0,0,-210"
+               Fill="{DynamicResource OrbBottomLeft}" />
 
       <!-- Bottom-right whisper-soft pearl aura -->
-      <Ellipse Width="660" Height="460" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-100,-180">
-        <Ellipse.Fill>
-          <RadialGradientBrush Center="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
-            <GradientStop Color="#1AFFFFFF" Offset="0" />
-            <GradientStop Color="#0AB8BDC8" Offset="0.55" />
-            <GradientStop Color="#000B0C0F" Offset="1" />
-          </RadialGradientBrush>
-        </Ellipse.Fill>
-      </Ellipse>
+      <Ellipse Width="660" Height="460" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-100,-180"
+               Fill="{DynamicResource OrbBottomRight}" />
 
       <!-- Diagonal delicate frosted refraction veil -->
       <Rectangle>
@@ -217,7 +181,7 @@
               </DockPanel>
 
               <!-- Liquid Glass Hero Banner -->
-              <Border CornerRadius="24" Background="{StaticResource HeroGradient}" BorderBrush="{StaticResource GlassBorderHover}" BorderThickness="1"
+              <Border CornerRadius="24" Background="{DynamicResource HeroGradient}" BorderBrush="{StaticResource GlassBorderHover}" BorderThickness="1"
                       Padding="24,20" Margin="0,0,0,20">
                 <Border.Effect>
                   <DropShadowEffect Color="#000000" BlurRadius="28" ShadowDepth="8" Opacity="0.30" />
@@ -234,7 +198,7 @@
 
                     <!-- Calm Smoked-Crystal Medallion Icon -->
                     <Border Width="66" Height="66" CornerRadius="21" Background="{StaticResource GlassMedallionBg}"
-                            BorderBrush="{StaticResource GlassBorderActive}" BorderThickness="1.2" VerticalAlignment="Center">
+                            BorderBrush="{DynamicResource GlassBorderActive}" BorderThickness="1.2" VerticalAlignment="Center">
                       <Border.Effect>
                         <DropShadowEffect Color="#000000" BlurRadius="20" ShadowDepth="4" Opacity="0.35" />
                       </Border.Effect>
@@ -540,7 +504,7 @@
                     </Button>
                   </DockPanel>
                   <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,14"
-                             Text="Restored when switching back to desktop (resolution, refresh rate, position, and primary monitor). Arrange your monitors in Windows first, then capture here." />
+                             Text="Restored when switching back to desktop (resolution, refresh rate, position, orientation, and primary monitor). Arrange your monitors in Windows first, then capture here." />
                   <TextBlock Text="No desktop monitors saved yet. Click &quot;Capture Current Layout&quot; while your monitors are active."
                              Style="{StaticResource Caption}" Foreground="{StaticResource Amber}" Margin="0,0,0,8"
                              Visibility="{Binding HasNoDesktopMonitors, Converter={StaticResource BoolVis}}" />
@@ -563,6 +527,48 @@
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
+
+                  <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="210" />
+                      <ColumnDefinition Width="16" />
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                      <TextBlock Text="DESKTOP HDR" Style="{StaticResource Overline}" Margin="0,0,0,6" />
+                      <ComboBox ItemsSource="{Binding DesktopHdrChoices}" SelectedItem="{Binding DesktopHdr}"
+                                ToolTip="Optional: ensure desktop monitors return to SDR or HDR when leaving TV mode">
+                        <ComboBox.ItemTemplate>
+                          <DataTemplate>
+                            <TextBlock Text="{Binding Name}" />
+                          </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                      </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                      <TextBlock Text="ON DESKTOP RETURN (OPTIONAL)" Style="{StaticResource Overline}" Margin="0,0,0,6" />
+                      <Grid>
+                        <TextBox x:Name="DesktopReturnBox" Text="{Binding DesktopReturnApp, UpdateSourceTrigger=LostFocus}"
+                                 ToolTip="Optional URI, command, or prefix 'close:&lt;process&gt;' / 'minimize:&lt;process&gt;' run when returning from TV to Desktop" />
+                        <TextBlock Text="e.g. steam://close/bigpicture or close:Playnite.FullscreenApp" IsHitTestVisible="False"
+                                   VerticalAlignment="Center" Margin="11,0,10,0" Foreground="{StaticResource TextFaint}" FontSize="12" TextTrimming="CharacterEllipsis">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                              <Setter Property="Visibility" Value="Collapsed" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding Text, ElementName=DesktopReturnBox}" Value="">
+                                  <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+                      </Grid>
+                    </StackPanel>
+                    <Button Grid.Column="3" Style="{StaticResource IconButton}" Content="&#xE838;" Margin="6,20,0,0" VerticalAlignment="Center"
+                            ToolTip="Browse for script or executable to run on desktop return" Click="BrowseDesktopReturn_Click" />
+                  </Grid>
                 </StackPanel>
               </Border>
 
@@ -741,10 +747,17 @@
                                    Text="On = keep a lightweight background ADB monitor (~0% TV CPU, RSA-authenticated). Off = connect via ADB briefly only when switching from the PC." />
                       </StackPanel>
                     </CheckBox>
-                    <CheckBox Style="{StaticResource Toggle}" IsChecked="{Binding WakeTvOnManualSwitch}" Margin="0,0,0,10">
+                    <CheckBox Style="{StaticResource Toggle}" IsChecked="{Binding WakeTvOnManualSwitch}" Margin="0,0,0,12">
                       <StackPanel>
                         <TextBlock Text="Wake TV and select HDMI port on manual switch" />
                         <TextBlock Text="Applies when switching to TV from the PC via tiles, tray menu, or hotkeys." Style="{StaticResource Caption}" />
+                      </StackPanel>
+                    </CheckBox>
+                    <CheckBox Style="{StaticResource Toggle}" IsChecked="{Binding ReturnTvHomeOnManualSwitch}" Margin="0,0,0,10">
+                      <StackPanel>
+                        <TextBlock Text="Return TV to Home screen on manual desktop switch" />
+                        <TextBlock TextWrapping="Wrap" Style="{StaticResource Caption}"
+                                   Text="Presses Home on the TV when switching back to Desktop from the PC while the TV is on PC HDMI, so it does not stay on a &quot;No signal&quot; screen." />
                       </StackPanel>
                     </CheckBox>
                     <TextBlock Text="{Binding AdbTestResult}" Style="{StaticResource Caption}" Foreground="#EAECEF" TextWrapping="Wrap" />
@@ -768,7 +781,7 @@
                   <CheckBox Style="{StaticResource Toggle}" IsChecked="{Binding Notifications}" Margin="0,0,0,14">
                     <TextBlock Text="Show switch notifications" />
                   </CheckBox>
-                  <DockPanel>
+                  <DockPanel Margin="0,0,0,16">
                     <TextBox DockPanel.Dock="Right" Width="140" Style="{StaticResource HotkeyBox}" Text="{Binding DesktopHotkey}"
                              PreviewKeyDown="Hotkey_PreviewKeyDown" VerticalAlignment="Center"
                              IsEnabled="{Binding HotkeysEnabled}" ToolTip="Hotkey: switch back to desktop monitors" />
@@ -779,6 +792,54 @@
                                    Text="Right: switch back to desktop monitors (handy failsafe if no picture is visible). TV mode hotkeys can be configured under TV Modes." />
                       </StackPanel>
                     </CheckBox>
+                  </DockPanel>
+
+                  <DockPanel Margin="0,0,0,18">
+                    <ComboBox DockPanel.Dock="Right" Width="210" ItemsSource="{Binding AccentTintChoices}" SelectedItem="{Binding SelectedAccentTint}"
+                              VerticalAlignment="Center" ToolTip="Optional calm muted palette synced with clearTV">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate>
+                          <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="10" Height="10" Margin="0,0,9,0" VerticalAlignment="Center" Fill="{Binding SwatchHex}" Stroke="#44FFFFFF" StrokeThickness="0.8" />
+                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                      <TextBlock Text="Glass accent tint" />
+                      <TextBlock Style="{StaticResource Caption}" Text="Keep Smoked Crystal (default) or choose a calm clearTV palette." />
+                    </StackPanel>
+                  </DockPanel>
+
+                  <Border Height="1" Background="#1AFFFFFF" Margin="0,0,0,16" />
+
+                  <DockPanel>
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                      <Button Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="OpenRelease_Click"
+                              Visibility="{Binding HasUpdateAvailable, Converter={StaticResource BoolVis}}">
+                        <StackPanel Orientation="Horizontal">
+                          <TextBlock Text="&#xE8A7;" Style="{StaticResource Icon}" Margin="0,0,7,0" FontSize="12" />
+                          <TextBlock Text="Open Release" />
+                        </StackPanel>
+                      </Button>
+                      <Button Click="CheckUpdates_Click"
+                              IsEnabled="{Binding IsCheckingUpdates, Converter={x:Static local:InverseBool.Instance}}">
+                        <StackPanel Orientation="Horizontal">
+                          <TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" Margin="0,0,8,0" />
+                          <TextBlock Text="Check for Updates" />
+                        </StackPanel>
+                      </Button>
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="AutoTVSwitch" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Border Style="{StaticResource Pill}" Padding="8,2" Margin="8,0,0,0">
+                          <TextBlock Text="{Binding VersionText}" FontFamily="Cascadia Mono, Consolas" FontSize="11" Foreground="#C8CCD4" />
+                        </Border>
+                      </StackPanel>
+                      <TextBlock Text="{Binding UpdateStatusText}" Style="{StaticResource Caption}" Margin="0,4,0,0" />
+                    </StackPanel>
                   </DockPanel>
                 </StackPanel>
               </Border>

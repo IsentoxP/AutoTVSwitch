@@ -48,12 +48,19 @@ namespace AutoTVSwitch.UI
         private void ApplyWindowStyle()
         {
             var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
             int on = 1;
             NativeMethods.DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int));          // DWMWA_USE_IMMERSIVE_DARK_MODE
             int round = 2;
             NativeMethods.DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int));       // DWMWA_WINDOW_CORNER_PREFERENCE
-            int border = 0x00282624;                                                     // subtle smoked-glass border (BGR)
+            int border = ThemeManager.GetDwmBorderColor(_vm.Settings.AccentTint);        // subtle smoked-glass border (BGR)
             NativeMethods.DwmSetWindowAttribute(hwnd, 34, ref border, sizeof(int));      // DWMWA_BORDER_COLOR
+        }
+
+        public void RefreshWindowStyle()
+        {
+            ApplyWindowStyle();
+            DrawLayout();
         }
 
         private void UpdateWindowChromeState()
@@ -286,6 +293,43 @@ namespace AutoTVSwitch.UI
             };
             if (dlg.ShowDialog(this) == true)
                 vm.LaunchApp = dlg.FileName;
+        }
+
+        private void BrowseDesktopReturn_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "Select application or script to run on desktop return",
+                Filter = "Applications & Scripts (*.exe;*.lnk;*.bat;*.cmd;*.ps1)|*.exe;*.lnk;*.bat;*.cmd;*.ps1|All files (*.*)|*.*",
+                CheckFileExists = true
+            };
+            if (dlg.ShowDialog(this) == true)
+                _vm.DesktopReturnApp = dlg.FileName;
+        }
+
+        private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
+        {
+            if (_vm.IsCheckingUpdates) return;
+            _vm.IsCheckingUpdates = true;
+            _vm.UpdateStatusText = "Checking GitHub Releases...";
+            try
+            {
+                var result = await UpdateChecker.CheckAsync();
+                _vm.UpdateStatusText = result.Message;
+                _vm.UpdateReleaseUrl = result.Status == UpdateStatus.UpdateAvailable ? result.ReleaseUrl : "";
+            }
+            finally
+            {
+                _vm.IsCheckingUpdates = false;
+            }
+        }
+
+        private void OpenRelease_Click(object sender, RoutedEventArgs e)
+        {
+            var url = _vm.UpdateReleaseUrl;
+            if (!UpdateChecker.IsSafeReleaseUrl(url)) return;
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception ex) { Logger.Warn("Could not open release page: " + ex.Message); }
         }
 
         private void RefreshAudio_Click(object sender, RoutedEventArgs e) => _vm.RefreshAudioDevices();
