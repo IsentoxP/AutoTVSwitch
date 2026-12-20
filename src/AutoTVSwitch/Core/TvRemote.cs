@@ -26,6 +26,7 @@ namespace AutoTVSwitch.Core
         private readonly object _sync = new();
         private string? _scriptsPushedTo;
         private DateTime _lastFailedConnect = DateTime.MinValue;
+        private string? _lastFailedSerial;
         private int _pending;          // adb processes still finishing in the background (e.g. closing TV menu)
         private long _adbGeneration;   // incremented on every active ADB use so stale on-demand releases never drop a newer session
         private bool _connected;
@@ -109,13 +110,16 @@ namespace AutoTVSwitch.Core
             if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured)) return configured;
             var candidates = new[]
             {
+                Path.Combine(AppContext.BaseDirectory, "adb.exe"),
                 @"C:\platform-tools\adb.exe",
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Android\Sdk\platform-tools\adb.exe"),
             };
             foreach (var c in candidates) if (File.Exists(c)) return c;
-            foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+            foreach (var rawDir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
             {
-                try { var p = Path.Combine(dir.Trim(), "adb.exe"); if (File.Exists(p)) return p; } catch { }
+                var dir = rawDir.Trim().Trim('"');
+                if (string.IsNullOrEmpty(dir)) continue;
+                try { var p = Path.Combine(dir, "adb.exe"); if (File.Exists(p)) return p; } catch { }
             }
             try
             {
@@ -207,7 +211,7 @@ namespace AutoTVSwitch.Core
             lock (all) return (0, line.Length > 0 ? line : all.ToString());
         }
 
-        private bool EnsureConnected()
+        private bool EnsureConnected(bool forceReconnect = false)
         {
             Interlocked.Increment(ref _adbGeneration);
             var serial = Serial;
@@ -229,8 +233,12 @@ namespace AutoTVSwitch.Core
                 _connectedSerial = serial;
                 return _connected = true;
             }
-            // Back off briefly after a failed connect so an offline TV is not hammered.
-            if (DateTime.UtcNow - _lastFailedConnect < TimeSpan.FromSeconds(10)) return false;
+            // Back off briefly after a failed connect to the same serial so an offline TV is not hammered,
+            // but always try immediately when the user changed the IP or triggered an explicit test.
+            if (!forceReconnect &&
+                string.Equals(_lastFailedSerial, serial, StringComparison.OrdinalIgnoreCase) &&
+                DateTime.UtcNow - _lastFailedConnect < TimeSpan.FromSeconds(10))
+                return false;
             var (_, outp) = Run(8000, "connect", serial);
             if (outp.Contains("connected to", StringComparison.OrdinalIgnoreCase) &&
                 !outp.Contains("failed", StringComparison.OrdinalIgnoreCase) &&
@@ -239,9 +247,11 @@ namespace AutoTVSwitch.Core
             {
                 _connected = true;
                 _connectedSerial = serial;
+                _lastFailedSerial = null;
                 return true;
             }
             _lastFailedConnect = DateTime.UtcNow;
+            _lastFailedSerial = serial;
             LastError = outp.Trim();
             if (outp.Contains("unauthorized", StringComparison.OrdinalIgnoreCase) ||
                 outp.Contains("authenticate", StringComparison.OrdinalIgnoreCase))
@@ -299,7 +309,7 @@ namespace AutoTVSwitch.Core
                     if (code != 0 || !outp.Contains("STATE "))
                     {
                         _connected = false;
-                        if (!EnsureConnected()) return null;
+                        if (!EnsureConnected(forceReconnect: full)) return null;
                         EnsureScripts();
                         (code, outp) = Run(5000, "-s", Serial, "shell", cmd);
                     }
@@ -350,6 +360,60 @@ namespace AutoTVSwitch.Core
             if (!int.TryParse(parts[2], out var sessions)) return null;
             bool awake = wake.Equals("Awake", StringComparison.Ordinal);
             return new TvState { Awake = awake, OnHdmi = awake && sessions > 0, Activity = parts.Length > 3 ? parts[3] : "" };
+        }
+
+        /// <summary>Extracts the active HDMI input ID suffix (e.g. "HW2") from 'dumpsys tv_input' output.</summary>
+        internal static string? ParseActiveInputId(string? dumpsysOutput)
+        {
+            if (string.IsNullOrWhiteSpace(dumpsysOutput)) return null;
+            string? fallback = null;
+            foreach (var raw in dumpsysOutput.Split('\n'))
+            {
+                var line = raw.Trim();
+                int idx = line.IndexOf("inputId:", StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) continue;
+                var value = line[(idx + "inputId:".Length)..].Trim();
+                // Stop at whitespace if extra fields appear on the same line.
+                int sp = value.IndexOf(' ');
+                if (sp > 0) value = value[..sp];
+                int slash = value.LastIndexOf('/');
+                if (slash < 0 || slash == value.Length - 1) continue;
+                var suffix = value[(slash + 1)..].Trim();
+                if (string.IsNullOrEmpty(suffix)) continue;
+                if (value.Contains("hdmi", StringComparison.OrdinalIgnoreCase) || suffix.StartsWith("HW", StringComparison.OrdinalIgnoreCase))
+                    return suffix;
+                fallback ??= suffix;
+            }
+            return fallback;
+        }
+
+        /// <summary>Queries the TV via ADB for the currently active HDMI input ID suffix (e.g. "HW2").</summary>
+        public string? DetectActiveInputId()
+        {
+            lock (_sync)
+            {
+                try
+                {
+                    if (!EnsureConnected(forceReconnect: true)) return null;
+                    var (code, outp) = Run(5000, "-s", Serial, "shell", "dumpsys tv_input");
+                    if (code != 0)
+                    {
+                        LastError = outp.Trim();
+                        return null;
+                    }
+                    var found = ParseActiveInputId(outp);
+                    if (found == null)
+                        LastError = "No active HDMI input session found. Switch your TV to the PC HDMI input first.";
+                    else
+                        LastError = "";
+                    return found;
+                }
+                catch (Exception ex)
+                {
+                    LastError = ex.Message;
+                    return null;
+                }
+            }
         }
 
         /// <summary>True while the persistent ADB watch shell is running.</summary>

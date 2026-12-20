@@ -23,10 +23,13 @@ namespace AutoTVSwitch.Tests
             Run("AppSettings: IsAutoWatchEnabled & IsAdbOnDemand matrix", TestAdbModeMatrix);
             Run("TvMode: ResolutionLabel formatting", TestResolutionLabel);
             Run("TvRemote: ParseState valid and malformed inputs", TestParseState);
+            Run("TvRemote: ParseActiveInputId extracts HDMI input suffix", TestParseActiveInputId);
             Run("TvRemote: ShellQuote escapes special characters", TestShellQuote);
             Run("DisplayManager: ParseShortId extracts EDID short id", TestParseShortId);
+            Run("DisplayManager: AssignDisplayIds disambiguates identical monitors", TestAssignDisplayIds);
             Run("DisplayManager: SelectBestMode exact, near, progressive, and half-rate", TestSelectBestMode);
             Run("SwitchController: MatchTvMode handles exact, preferred, and 48->24 Hz fallback", TestMatchTvMode);
+            Run("SwitchController: ParseLaunchTarget handles URIs, quoted paths, and args", TestParseLaunchTarget);
             Run("HotkeyManager: TryParse and Format round-trip", TestHotkeyParseAndFormat);
 
             Console.WriteLine();
@@ -76,9 +79,15 @@ namespace AutoTVSwitch.Tests
             AssertEqual(false, d.UseAdb, "ADB should be disabled by default");
             AssertEqual(false, d.StartWithWindows, "Autostart should be disabled by default");
             AssertEqual(false, d.StartMinimized, "StartMinimized should be disabled by default");
+            AssertEqual("", d.DesktopAudioDeviceId, "Default DesktopAudioDeviceId should be empty");
+            AssertEqual("", d.TvAudioDeviceId, "Default TvAudioDeviceId should be empty");
             Assert(d.TvModes.Count == 4, "Should ship with 4 default TV modes");
             foreach (var m in d.TvModes)
+            {
                 AssertEqual(DlgMode.Unchanged, m.Dlg, $"Default DLG for {m.Name}");
+                AssertEqual(HdrMode.Unchanged, m.Hdr, $"Default HDR for {m.Name}");
+                AssertEqual("", m.LaunchApp, $"Default LaunchApp for {m.Name}");
+            }
         }
 
         private static void TestAppSettingsNormalize()
@@ -132,6 +141,12 @@ namespace AutoTVSwitch.Tests
                 original.UseAdb = true;
                 original.AutoSwitch = false;
                 original.TvHdmiPort = 3;
+                original.DesktopAudioDeviceId = "dev-desk";
+                original.DesktopAudioDeviceName = "Headphones";
+                original.TvAudioDeviceId = "dev-tv";
+                original.TvAudioDeviceName = "HDMI TV";
+                original.TvModes[1].Hdr = HdrMode.On;
+                original.TvModes[3].LaunchApp = "steam://open/bigpicture";
                 original.SaveTo(path);
 
                 var loaded = AppSettings.LoadFrom(path);
@@ -139,6 +154,10 @@ namespace AutoTVSwitch.Tests
                 AssertEqual(true, loaded.UseAdb);
                 AssertEqual(false, loaded.AutoSwitch);
                 AssertEqual(3, loaded.TvHdmiPort);
+                AssertEqual("dev-desk", loaded.DesktopAudioDeviceId);
+                AssertEqual("dev-tv", loaded.TvAudioDeviceId);
+                AssertEqual(HdrMode.On, loaded.TvModes[1].Hdr);
+                AssertEqual("steam://open/bigpicture", loaded.TvModes[3].LaunchApp);
                 AssertEqual(AppSettings.CurrentVersion, loaded.Version);
             }
             finally { Directory.Delete(dir, true); }
@@ -202,6 +221,27 @@ namespace AutoTVSwitch.Tests
             Assert(TvRemote.ParseState(null) == null, "Null line must return null");
         }
 
+        private static void TestParseActiveInputId()
+        {
+            var sample = """
+                UserState 0:
+                  sessionStateMap:
+                    token: android.os.BinderProxy@123
+                      inputId: com.mediatek.tvinput/.hdmi.HDMIInputService/HW2
+                      client: com.amazon.tv.launcher
+                """;
+            AssertEqual("HW2", TvRemote.ParseActiveInputId(sample), "Standard MediaTek HDMI input");
+
+            var multi = """
+                  inputId: com.google.android.videos/.TvInputService/TUNER1
+                  inputId: com.droidlogic.tvinput/.services.Hdmi1InputService/HW5
+                """;
+            AssertEqual("HW5", TvRemote.ParseActiveInputId(multi), "Prefers HDMI input over tuner");
+
+            Assert(TvRemote.ParseActiveInputId("no sessions here") == null, "No inputId returns null");
+            Assert(TvRemote.ParseActiveInputId("") == null, "Empty returns null");
+        }
+
         private static void TestShellQuote()
         {
             AssertEqual("'HW2'", TvRemote.ShellQuote("HW2"));
@@ -216,6 +256,39 @@ namespace AutoTVSwitch.Tests
             AssertEqual("", DisplayManager.ParseShortId("no-hashes"));
             AssertEqual("", DisplayManager.ParseShortId(""));
             AssertEqual("", DisplayManager.ParseShortId(null));
+        }
+
+        private static void TestAssignDisplayIds()
+        {
+            // Unique monitors keep plain short IDs (backwards compatible)
+            var unique = DisplayManager.AssignDisplayIds(new[]
+            {
+                ("MON0001", @"\\?\DISPLAY#MON0001#5&111&0&UID4352#{e6f07b5f}"),
+                ("TV00001", @"\\?\DISPLAY#TV00001#5&222&0&UID4356#{e6f07b5f}")
+            });
+            AssertEqual("MON0001", unique[0], "Unique monitor 1");
+            AssertEqual("TV00001", unique[1], "Unique TV");
+
+            // Two identical monitors get stable UID suffixes
+            var dupes = DisplayManager.AssignDisplayIds(new[]
+            {
+                ("DELA123", @"\\?\DISPLAY#DELA123#5&111&0&UID4352#{e6f07b5f}"),
+                ("DELA123", @"\\?\DISPLAY#DELA123#5&111&0&UID4356#{e6f07b5f}"),
+                ("GSM5B7F", @"\\?\DISPLAY#GSM5B7F#5&111&0&UID4360#{e6f07b5f}")
+            });
+            AssertEqual("DELA123#UID4352", dupes[0], "Identical monitor 1 disambiguated");
+            AssertEqual("DELA123#UID4356", dupes[1], "Identical monitor 2 disambiguated");
+            AssertEqual("GSM5B7F", dupes[2], "Unique TV untouched");
+
+            // MatchesId matches disambiguated saved ID even if only one monitor is currently connected
+            var singleRemaining = new DisplayInfo
+            {
+                Id = "DELA123",
+                DevicePath = @"\\?\DISPLAY#DELA123#5&111&0&UID4352#{e6f07b5f}"
+            };
+            Assert(DisplayManager.MatchesId(singleRemaining, "DELA123#UID4352"), "Matches disambiguated ID");
+            Assert(!DisplayManager.MatchesId(singleRemaining, "DELA123#UID4356"), "Does not match other port UID");
+            Assert(DisplayManager.MatchesId(singleRemaining, "DELA123"), "Matches plain ID");
         }
 
         private static DEVMODE MakeMode(int w, int h, int hz, uint flags = 0, uint fixedOutput = 0)
@@ -277,6 +350,27 @@ namespace AutoTVSwitch.Tests
             AssertEqual("standard2", SwitchController.MatchTvMode(modes, 3840, 2160, 60, "standard2")?.Id, "Preferred mode");
             AssertEqual("movies", SwitchController.MatchTvMode(modes, 3840, 2160, 24)?.Id, "48 Hz mode running at 24 Hz");
             Assert(SwitchController.MatchTvMode(modes, 1920, 1080, 60) == null, "120 Hz mode must not match 60 Hz");
+        }
+
+        private static void TestParseLaunchTarget()
+        {
+            var u = SwitchController.ParseLaunchTarget("steam://open/bigpicture");
+            AssertEqual("steam://open/bigpicture", u.file, "URI file");
+            AssertEqual("", u.args, "URI args");
+            AssertEqual(true, u.isUri, "URI flag");
+
+            var q = SwitchController.ParseLaunchTarget("\"C:\\Program Files\\Playnite\\Playnite.FullscreenApp.exe\" --start");
+            AssertEqual(@"C:\Program Files\Playnite\Playnite.FullscreenApp.exe", q.file, "Quoted path");
+            AssertEqual("--start", q.args, "Quoted args");
+            AssertEqual(false, q.isUri, "Not URI");
+
+            var simple = SwitchController.ParseLaunchTarget("notepad.exe readme.txt");
+            AssertEqual("notepad.exe", simple.file, "Simple exe");
+            AssertEqual("readme.txt", simple.args, "Simple args");
+            AssertEqual(false, simple.isUri, "Simple not URI");
+
+            var empty = SwitchController.ParseLaunchTarget("   ");
+            AssertEqual("", empty.file, "Empty");
         }
 
         private static void TestHotkeyParseAndFormat()

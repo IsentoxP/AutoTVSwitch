@@ -93,12 +93,69 @@ namespace AutoTVSwitch.Display
             return DisplayConfigGetDeviceInfo(ref req) == ERROR_SUCCESS ? req.viewGdiDeviceName : null;
         }
 
-        /// <summary>"\\?\DISPLAY#MON0001#5&amp;..." -> "MON0001"</summary>
+        /// <summary>"\\?\DISPLAY#MON0001#5&amp;123456&amp;0&amp;UID4352#{...}" -> "MON0001"</summary>
         internal static string ParseShortId(string? devicePath)
         {
             if (string.IsNullOrEmpty(devicePath)) return "";
             var parts = devicePath.Split('#');
             return parts.Length > 1 ? parts[1].ToUpperInvariant() : "";
+        }
+
+        /// <summary>Extracts the stable per-port instance token (e.g. "UID4352") from a monitor device path.</summary>
+        internal static string ParseInstanceToken(string? devicePath)
+        {
+            if (string.IsNullOrEmpty(devicePath)) return "";
+            var parts = devicePath.Split('#');
+            if (parts.Length <= 2 || string.IsNullOrWhiteSpace(parts[2])) return "";
+            var seg = parts[2].ToUpperInvariant();
+            var tokens = seg.Split('&', StringSplitOptions.RemoveEmptyEntries);
+            var uid = tokens.LastOrDefault(t => t.StartsWith("UID", StringComparison.Ordinal));
+            return !string.IsNullOrEmpty(uid) ? uid : seg;
+        }
+
+        /// <summary>
+        /// Assigns stable display IDs: keeps the plain EDID short ID when unique (backwards-compatible),
+        /// and appends the connector UID token when multiple displays share the same EDID model ID
+        /// (e.g. two identical dual monitors).
+        /// </summary>
+        internal static List<string> AssignDisplayIds(IReadOnlyList<(string shortId, string devicePath)> entries)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (shortId, _) in entries)
+                counts[shortId] = counts.TryGetValue(shortId, out int c) ? c + 1 : 1;
+
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var ids = new List<string>(entries.Count);
+            foreach (var (shortId, devicePath) in entries)
+            {
+                string candidate = shortId;
+                if (counts[shortId] > 1)
+                {
+                    var tok = ParseInstanceToken(devicePath);
+                    if (!string.IsNullOrEmpty(tok)) candidate = $"{shortId}#{tok}";
+                }
+                if (!used.Add(candidate))
+                {
+                    int n = 2;
+                    while (!used.Add($"{candidate}#{n}")) n++;
+                    candidate = $"{candidate}#{n}";
+                }
+                ids.Add(candidate);
+            }
+            return ids;
+        }
+
+        /// <summary>True when a DisplayInfo matches a saved display ID (supporting both plain and disambiguated IDs).</summary>
+        internal static bool MatchesId(DisplayInfo display, string? savedId)
+        {
+            if (string.IsNullOrWhiteSpace(savedId)) return false;
+            if (display.Id.Equals(savedId, StringComparison.OrdinalIgnoreCase)) return true;
+            var shortId = ParseShortId(display.DevicePath);
+            if (string.IsNullOrEmpty(shortId)) return false;
+            var tok = ParseInstanceToken(display.DevicePath);
+            if (!string.IsNullOrEmpty(tok) && $"{shortId}#{tok}".Equals(savedId, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return false;
         }
 
         /// <summary>Lists all displays that are currently connected or active.</summary>
@@ -107,7 +164,8 @@ namespace AutoTVSwitch.Display
             lock (Sync)
             {
                 var (paths, _) = Query(QDC_ALL_PATHS);
-                var result = new List<DisplayInfo>();
+                var raw = new List<(string shortId, string friendly, string devPath, bool connected, bool active, string? gdi, int w, int h, int hz, int x, int y)>();
+                var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 // Evaluate active targets first so an active output is never shadowed by an inactive duplicate entry.
                 var groups = paths
                     .GroupBy(p => (p.targetInfo.adapterId, p.targetInfo.id))
@@ -118,8 +176,10 @@ namespace AutoTVSwitch.Display
                     var activePath = g.Where(p => (p.flags & DISPLAYCONFIG_PATH_ACTIVE) != 0).Cast<DISPLAYCONFIG_PATH_INFO?>().FirstOrDefault();
                     if (!connected && activePath == null) continue;
 
-                    var (id, friendly, devPath) = GetTargetName(g.Key.adapterId, g.Key.id);
-                    if (string.IsNullOrEmpty(id)) continue;
+                    var (shortId, friendly, devPath) = GetTargetName(g.Key.adapterId, g.Key.id);
+                    if (string.IsNullOrEmpty(shortId)) continue;
+                    // Deduplicate identical physical device paths, while preserving identical monitor models on different ports.
+                    if (!string.IsNullOrEmpty(devPath) && !seenPaths.Add(devPath)) continue;
 
                     string? gdi = null;
                     int w = 0, h = 0, hz = 0, x = 0, y = 0;
@@ -137,20 +197,26 @@ namespace AutoTVSwitch.Display
                         }
                     }
 
-                    // Keep the first (active-preferred) entry per EDID short id.
-                    if (result.Any(r => r.Id.Equals(id, StringComparison.OrdinalIgnoreCase))) continue;
+                    raw.Add((shortId, friendly, devPath, connected, activePath != null, gdi, w, h, hz, x, y));
+                }
+
+                var assignedIds = AssignDisplayIds(raw.Select(r => (r.shortId, r.devPath)).ToList());
+                var result = new List<DisplayInfo>(raw.Count);
+                for (int i = 0; i < raw.Count; i++)
+                {
+                    var r = raw[i];
                     result.Add(new DisplayInfo
                     {
-                        Id = id, FriendlyName = friendly, DevicePath = devPath,
-                        Connected = connected, Active = activePath != null, GdiName = gdi,
-                        Width = w, Height = h, RefreshRate = hz, X = x, Y = y
+                        Id = assignedIds[i], FriendlyName = r.friendly, DevicePath = r.devPath,
+                        Connected = r.connected, Active = r.active, GdiName = r.gdi,
+                        Width = r.w, Height = r.h, RefreshRate = r.hz, X = r.x, Y = r.y
                     });
                 }
                 return result;
             }
         }
 
-        /// <summary>Activates exactly the given displays (by short id) and disables every other output.</summary>
+        /// <summary>Activates exactly the given displays (by display id) and disables every other output.</summary>
         public static void SetActiveDisplays(IReadOnlyList<string> ids)
         {
             var uniqueIds = ids.Where(id => !string.IsNullOrWhiteSpace(id))
@@ -162,21 +228,49 @@ namespace AutoTVSwitch.Display
             lock (Sync)
             {
                 var (paths, _) = Query(QDC_ALL_PATHS);
-                var names = new Dictionary<(LUID, uint), string>();
-                string IdOf(DISPLAYCONFIG_PATH_INFO p)
+                var targetGroups = paths
+                    .Where(p => p.targetInfo.targetAvailable != 0)
+                    .GroupBy(p => (p.targetInfo.adapterId, p.targetInfo.id))
+                    .OrderByDescending(g => g.Any(p => (p.flags & DISPLAYCONFIG_PATH_ACTIVE) != 0))
+                    .ToList();
+
+                var targetEntries = new List<((LUID adapter, uint targetId) key, string shortId, string devPath)>();
+                var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var g in targetGroups)
                 {
-                    var key = (p.targetInfo.adapterId, p.targetInfo.id);
-                    if (!names.TryGetValue(key, out var n)) names[key] = n = GetTargetName(key.Item1, key.Item2).id;
-                    return n;
+                    var (shortId, _, devPath) = GetTargetName(g.Key.adapterId, g.Key.id);
+                    if (string.IsNullOrEmpty(shortId)) continue;
+                    if (!string.IsNullOrEmpty(devPath) && !seenPaths.Add(devPath)) continue;
+                    targetEntries.Add((g.Key, shortId, devPath));
+                }
+                var targetIds = AssignDisplayIds(targetEntries.Select(t => (t.shortId, t.devPath)).ToList());
+                var targetInfoByKey = new Dictionary<(LUID, uint), (string assignedId, string shortId, string instanceId)>();
+                for (int i = 0; i < targetEntries.Count; i++)
+                {
+                    var e = targetEntries[i];
+                    var tok = ParseInstanceToken(e.devPath);
+                    var instId = string.IsNullOrEmpty(tok) ? e.shortId : $"{e.shortId}#{tok}";
+                    targetInfoByKey[e.key] = (targetIds[i], e.shortId, instId);
                 }
 
                 var chosen = new List<DISPLAYCONFIG_PATH_INFO>();
                 var usedSources = new HashSet<(LUID, uint)>();
+                var usedTargets = new HashSet<(LUID, uint)>();
                 foreach (var id in uniqueIds)
                 {
                     var candidates = paths
-                        .Where(p => p.targetInfo.targetAvailable != 0 && IdOf(p).Equals(id, StringComparison.OrdinalIgnoreCase))
-                        .OrderByDescending(p => (p.flags & DISPLAYCONFIG_PATH_ACTIVE) != 0)
+                        .Where(p => p.targetInfo.targetAvailable != 0 &&
+                                    !usedTargets.Contains((p.targetInfo.adapterId, p.targetInfo.id)) &&
+                                    targetInfoByKey.TryGetValue((p.targetInfo.adapterId, p.targetInfo.id), out var ti) &&
+                                    (ti.assignedId.Equals(id, StringComparison.OrdinalIgnoreCase) ||
+                                     ti.instanceId.Equals(id, StringComparison.OrdinalIgnoreCase) ||
+                                     (!id.Contains('#') && ti.shortId.Equals(id, StringComparison.OrdinalIgnoreCase))))
+                        .OrderByDescending(p =>
+                        {
+                            var ti = targetInfoByKey[(p.targetInfo.adapterId, p.targetInfo.id)];
+                            return ti.assignedId.Equals(id, StringComparison.OrdinalIgnoreCase) || ti.instanceId.Equals(id, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+                        })
+                        .ThenByDescending(p => (p.flags & DISPLAYCONFIG_PATH_ACTIVE) != 0)
                         .ToList();
                     if (candidates.Count == 0)
                         throw new DisplayException($"Display \"{id}\" is not connected.");
@@ -190,6 +284,7 @@ namespace AutoTVSwitch.Display
 
                     var pick = maybePick.Value;
                     usedSources.Add((pick.sourceInfo.adapterId, pick.sourceInfo.id));
+                    usedTargets.Add((pick.targetInfo.adapterId, pick.targetInfo.id));
                     pick.flags = DISPLAYCONFIG_PATH_ACTIVE;
                     pick.sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
                     pick.targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
@@ -249,13 +344,14 @@ namespace AutoTVSwitch.Display
         {
             // After a topology change, GDI device names need a short moment to appear.
             // Poll outside lock(Sync) so UI refreshes are not blocked during retries.
-            Dictionary<string, string> gdiById = new(StringComparer.OrdinalIgnoreCase);
+            List<DisplayInfo> activeDisplays = new();
+            string? ResolveGdi(string reqId) =>
+                activeDisplays.FirstOrDefault(d => MatchesId(d, reqId))?.GdiName;
+
             for (int i = 0; i < 20; i++)
             {
-                var displays = GetDisplays();
-                gdiById = displays.Where(d => d.Active && d.GdiName != null)
-                    .ToDictionary(d => d.Id, d => d.GdiName!, StringComparer.OrdinalIgnoreCase);
-                if (requests.All(r => gdiById.ContainsKey(r.Id))) break;
+                activeDisplays = GetDisplays().Where(d => d.Active && d.GdiName != null).ToList();
+                if (requests.All(r => ResolveGdi(r.Id) != null)) break;
                 Thread.Sleep(250);
             }
 
@@ -266,7 +362,8 @@ namespace AutoTVSwitch.Display
                 // Primary first so secondary displays are positioned relative to (0, 0).
                 foreach (var r in requests.OrderByDescending(r => r.Primary))
                 {
-                    if (!gdiById.TryGetValue(r.Id, out var gdi))
+                    var gdi = ResolveGdi(r.Id);
+                    if (gdi == null)
                     {
                         errors.Add($"{r.Id}: not active");
                         continue;
@@ -361,10 +458,95 @@ namespace AutoTVSwitch.Display
         /// <summary>Supported (width, height, hz) combinations of an active display.</summary>
         public static List<(int w, int h, int hz)> GetSupportedModes(string id)
         {
-            var d = GetDisplays().FirstOrDefault(x => x.Id.Equals(id, StringComparison.OrdinalIgnoreCase) && x.GdiName != null);
+            var d = GetDisplays().FirstOrDefault(x => MatchesId(x, id) && x.GdiName != null);
             if (d == null) return new();
             return EnumModes(d.GdiName!).Select(m => ((int)m.dmPelsWidth, (int)m.dmPelsHeight, (int)m.dmDisplayFrequency))
                 .Distinct().OrderByDescending(m => m.Item1).ThenByDescending(m => m.Item3).ToList();
+        }
+
+        /// <summary>
+        /// Enables or disables Windows HDR (Advanced Color) on the given active display.
+        /// Returns (ok, changed, message). Never throws on unsupported displays.
+        /// </summary>
+        public static (bool ok, bool changed, string message) SetHdrState(string displayId, bool enable)
+        {
+            if (string.IsNullOrWhiteSpace(displayId)) return (false, false, "No display specified.");
+            lock (Sync)
+            {
+                try
+                {
+                    var (paths, _) = Query(QDC_ONLY_ACTIVE_PATHS);
+                    var activeTargets = paths
+                        .GroupBy(p => (p.targetInfo.adapterId, p.targetInfo.id))
+                        .ToList();
+
+                    var entries = new List<((LUID adapter, uint targetId) key, string shortId, string devPath)>();
+                    var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var g in activeTargets)
+                    {
+                        var (shortId, _, devPath) = GetTargetName(g.Key.adapterId, g.Key.id);
+                        if (string.IsNullOrEmpty(shortId)) continue;
+                        if (!string.IsNullOrEmpty(devPath) && !seenPaths.Add(devPath)) continue;
+                        entries.Add((g.Key, shortId, devPath));
+                    }
+                    var assigned = AssignDisplayIds(entries.Select(e => (e.shortId, e.devPath)).ToList());
+
+                    (LUID adapter, uint targetId)? match = null;
+                    for (int i = 0; i < entries.Count; i++)
+                    {
+                        var e = entries[i];
+                        var tok = ParseInstanceToken(e.devPath);
+                        var instId = string.IsNullOrEmpty(tok) ? e.shortId : $"{e.shortId}#{tok}";
+                        if (assigned[i].Equals(displayId, StringComparison.OrdinalIgnoreCase) ||
+                            instId.Equals(displayId, StringComparison.OrdinalIgnoreCase) ||
+                            (!displayId.Contains('#') && e.shortId.Equals(displayId, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            match = e.key;
+                            break;
+                        }
+                    }
+
+                    if (match == null)
+                        return (false, false, $"Display \"{displayId}\" is not currently active.");
+
+                    var (adapter, targetId) = match.Value;
+                    var get = new DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO();
+                    get.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+                    get.header.size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>();
+                    get.header.adapterId = adapter;
+                    get.header.id = targetId;
+
+                    int err = DisplayConfigGetDeviceInfo(ref get);
+                    if (err != ERROR_SUCCESS)
+                        return (false, false, $"Could not query HDR capability (error {err}).");
+
+                    bool supported = (get.value & 1) != 0;
+                    bool currentlyEnabled = (get.value & 2) != 0;
+                    if (!supported)
+                        return (false, false, "Display does not report HDR support.");
+                    if (currentlyEnabled == enable)
+                        return (true, false, $"HDR already {(enable ? "on" : "off")}.");
+
+                    var set = new DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE
+                    {
+                        value = enable ? 1u : 0u
+                    };
+                    set.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE;
+                    set.header.size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE>();
+                    set.header.adapterId = adapter;
+                    set.header.id = targetId;
+
+                    err = DisplayConfigSetDeviceInfo(ref set);
+                    if (err != ERROR_SUCCESS)
+                        return (false, false, $"Windows rejected HDR change (error {err}).");
+
+                    return (true, true, $"HDR switched {(enable ? "on" : "off")}.");
+                }
+                catch (Exception ex)
+                {
+                    return (false, false, ex.Message);
+                }
+            }
         }
     }
 }

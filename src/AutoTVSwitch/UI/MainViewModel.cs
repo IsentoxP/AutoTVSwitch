@@ -43,7 +43,18 @@ namespace AutoTVSwitch.UI
         public TvMode Model { get; }
         public ModeEditVm(TvMode m, MainViewModel owner) { Model = m; _owner = owner; }
 
-        public string Name { get => Model.Name; set { Model.Name = value; Raise(); _owner.OnModesEdited(); } }
+        public string Name
+        {
+            get => Model.Name;
+            set
+            {
+                var trimmed = string.IsNullOrWhiteSpace(value) ? "Custom Mode" : value.Trim();
+                if (Model.Name == trimmed) return;
+                Model.Name = trimmed;
+                Raise();
+                _owner.OnModesEdited();
+            }
+        }
         public string Glyph { get => Model.Glyph; set { Model.Glyph = value; Raise(); _owner.OnModesEdited(); } }
         public int Width { get => Model.Width; set { Model.Width = Math.Clamp(value, 320, 16384); Raise(); _owner.OnModesEdited(); } }
         public int Height { get => Model.Height; set { Model.Height = Math.Clamp(value, 200, 16384); Raise(); _owner.OnModesEdited(); } }
@@ -53,6 +64,23 @@ namespace AutoTVSwitch.UI
         {
             get => MainViewModel.DlgOptions.First(o => o.Mode == Model.Dlg);
             set { if (value == null) return; Model.Dlg = value.Mode; Raise(); _owner.OnModesEdited(); }
+        }
+        public HdrOption Hdr
+        {
+            get => MainViewModel.HdrOptions.First(o => o.Mode == Model.Hdr);
+            set { if (value == null) return; Model.Hdr = value.Mode; Raise(); _owner.OnModesEdited(); }
+        }
+        public string LaunchApp
+        {
+            get => Model.LaunchApp;
+            set
+            {
+                var v = (value ?? "").Trim();
+                if (Model.LaunchApp == v) return;
+                Model.LaunchApp = v;
+                Raise();
+                _owner.OnModesEdited();
+            }
         }
         public bool IsDefault
         {
@@ -74,6 +102,21 @@ namespace AutoTVSwitch.UI
         public string Name { get; init; } = "";
     }
 
+    public sealed class HdrOption
+    {
+        public HdrMode Mode { get; init; }
+        public string Name { get; init; } = "";
+    }
+
+    public sealed class SupportedModeItem
+    {
+        public int Width { get; init; }
+        public int Height { get; init; }
+        public int RefreshRate { get; init; }
+        public string Label { get; init; } = "";
+        public bool IsSelectable => Width > 0 && Height > 0 && RefreshRate > 0;
+    }
+
     public sealed class MainViewModel : Observable
     {
         public AppSettings Settings { get; }
@@ -89,7 +132,8 @@ namespace AutoTVSwitch.UI
         public ObservableCollection<DisplayInfo> Displays { get; } = new();
         public ObservableCollection<MonitorSetting> DesktopMonitors { get; } = new();
         public ObservableCollection<LogEntry> Log { get; } = new();
-        public ObservableCollection<string> SupportedTvModes { get; } = new();
+        public ObservableCollection<SupportedModeItem> SupportedTvModes { get; } = new();
+        public ObservableCollection<AudioDeviceInfo> AudioDevices { get; } = new();
 
         public GlyphOption[] GlyphOptions { get; } =
         {
@@ -112,6 +156,14 @@ namespace AutoTVSwitch.UI
             new() { Mode = DlgMode.Off, Name = "DLG: Off" },
         };
         public DlgOption[] DlgChoices => DlgOptions;
+
+        public static HdrOption[] HdrOptions { get; } =
+        {
+            new() { Mode = HdrMode.Unchanged, Name = "HDR: Unchanged" },
+            new() { Mode = HdrMode.On, Name = "HDR: On" },
+            new() { Mode = HdrMode.Off, Name = "HDR: Off" },
+        };
+        public HdrOption[] HdrChoices => HdrOptions;
 
         public MainViewModel(AppSettings settings, SwitchController controller)
         {
@@ -138,15 +190,17 @@ namespace AutoTVSwitch.UI
         private bool _canCaptureDesktop;
         public bool CanCaptureDesktop { get => _canCaptureDesktop; set => Set(ref _canCaptureDesktop, value); }
         public bool HasNoDesktopMonitors => DesktopMonitors.Count == 0;
+        public bool NeedsSetup => DesktopMonitors.Count == 0 || string.IsNullOrWhiteSpace(Settings.TvId);
 
         public void UpdateFromController()
         {
             var s = Settings;
             Busy = Controller.Busy;
             var state = Controller.State;
-            CanCaptureDesktop = Controller.Displays.Any(d => d.Active && !d.Id.Equals(s.TvId, StringComparison.OrdinalIgnoreCase));
-            var tv = Controller.Displays.FirstOrDefault(d => d.Active && d.Id.Equals(s.TvId, StringComparison.OrdinalIgnoreCase));
+            CanCaptureDesktop = Controller.Displays.Any(d => d.Active && !DisplayManager.MatchesId(d, s.TvId));
+            var tv = Controller.Displays.FirstOrDefault(d => d.Active && DisplayManager.MatchesId(d, s.TvId));
             var activeMode = s.TvModes.FirstOrDefault(m => m.Id == Controller.ActiveTvModeId);
+            Raise(nameof(NeedsSetup));
             switch (state)
             {
                 case OutputState.Desktop:
@@ -257,6 +311,23 @@ namespace AutoTVSwitch.UI
             OnModesEdited();
         }
 
+        public void AddModeFromPreset(int width, int height, int refreshRate)
+        {
+            string res = width >= 7680 ? "8K" : width >= 3840 ? "4K" : width >= 2560 ? "1440p" : width >= 1920 ? "1080p" : $"{height}p";
+            string glyph = refreshRate >= 100 ? "\uE945" : refreshRate <= 25 ? "\uE714" : "\uE7F4";
+            var m = new TvMode
+            {
+                Name = $"{res} {refreshRate} Hz",
+                Glyph = glyph,
+                Width = width,
+                Height = height,
+                RefreshRate = refreshRate
+            };
+            Modes.Add(new ModeEditVm(m, this));
+            OnModesEdited();
+            Logger.Info($"Added TV mode preset: {m.Name} ({m.Summary}).");
+        }
+
         public void RemoveMode(ModeEditVm vm)
         {
             if (Modes.Count <= 1) return;
@@ -279,6 +350,7 @@ namespace AutoTVSwitch.UI
             DesktopMonitors.Clear();
             foreach (var m in Settings.DesktopMonitors) DesktopMonitors.Add(m);
             Raise(nameof(HasNoDesktopMonitors));
+            Raise(nameof(NeedsSetup));
             Changed();
         }
 
@@ -333,18 +405,84 @@ namespace AutoTVSwitch.UI
 
         public DisplayInfo? SelectedTv
         {
-            get => Displays.FirstOrDefault(d => d.Id.Equals(Settings.TvId, StringComparison.OrdinalIgnoreCase));
+            get => Displays.FirstOrDefault(d => DisplayManager.MatchesId(d, Settings.TvId));
             set
             {
-                if (value == null || value.Id.Equals(Settings.TvId, StringComparison.OrdinalIgnoreCase)) return;
+                if (value == null || DisplayManager.MatchesId(value, Settings.TvId)) return;
                 Settings.TvId = value.Id;
                 Logger.Info($"Selected TV display: {value.DisplayName}");
-                CanCaptureDesktop = Controller.Displays.Any(d => d.Active && !d.Id.Equals(Settings.TvId, StringComparison.OrdinalIgnoreCase));
+                // If the newly selected TV was previously captured as a desktop monitor, remove it automatically.
+                int removed = Settings.DesktopMonitors.RemoveAll(m => DisplayManager.MatchesId(value, m.Id));
+                if (removed > 0)
+                {
+                    DisplayManager.ClearSavedConfig("desktop");
+                    DesktopMonitors.Clear();
+                    foreach (var m in Settings.DesktopMonitors) DesktopMonitors.Add(m);
+                    Raise(nameof(HasNoDesktopMonitors));
+                    Logger.Info($"Removed selected TV ({value.Id}) from saved desktop monitor list.");
+                }
+                CanCaptureDesktop = Controller.Displays.Any(d => d.Active && !DisplayManager.MatchesId(d, Settings.TvId));
                 Raise();
                 Raise(nameof(TvIdText));
+                Raise(nameof(NeedsSetup));
                 Changed();
             }
         }
         public string TvIdText => string.IsNullOrWhiteSpace(Settings.TvId) ? "Not selected" : Settings.TvId;
+
+        public void RefreshAudioDevices()
+        {
+            var found = AudioManager.GetPlaybackDevices(includeUnplugged: true);
+            AudioDevices.Clear();
+            AudioDevices.Add(new AudioDeviceInfo { Id = "", Name = "Leave unchanged", IsActive = true });
+            foreach (var d in found) AudioDevices.Add(d);
+
+            void EnsureSaved(string id, string name)
+            {
+                if (string.IsNullOrWhiteSpace(id)) return;
+                if (AudioDevices.Any(d => d.Id.Equals(id, StringComparison.OrdinalIgnoreCase))) return;
+                AudioDevices.Add(new AudioDeviceInfo
+                {
+                    Id = id,
+                    Name = string.IsNullOrWhiteSpace(name) ? id : name,
+                    IsActive = false
+                });
+            }
+            EnsureSaved(Settings.DesktopAudioDeviceId, Settings.DesktopAudioDeviceName);
+            EnsureSaved(Settings.TvAudioDeviceId, Settings.TvAudioDeviceName);
+
+            Raise(nameof(SelectedDesktopAudio));
+            Raise(nameof(SelectedTvAudio));
+        }
+
+        public AudioDeviceInfo? SelectedDesktopAudio
+        {
+            get => AudioDevices.FirstOrDefault(d => d.Id.Equals(Settings.DesktopAudioDeviceId ?? "", StringComparison.OrdinalIgnoreCase))
+                   ?? AudioDevices.FirstOrDefault();
+            set
+            {
+                if (value == null) return;
+                if (string.Equals(Settings.DesktopAudioDeviceId, value.Id, StringComparison.OrdinalIgnoreCase)) return;
+                Settings.DesktopAudioDeviceId = value.Id;
+                Settings.DesktopAudioDeviceName = string.IsNullOrEmpty(value.Id) ? "" : value.Name;
+                Raise();
+                Changed();
+            }
+        }
+
+        public AudioDeviceInfo? SelectedTvAudio
+        {
+            get => AudioDevices.FirstOrDefault(d => d.Id.Equals(Settings.TvAudioDeviceId ?? "", StringComparison.OrdinalIgnoreCase))
+                   ?? AudioDevices.FirstOrDefault();
+            set
+            {
+                if (value == null) return;
+                if (string.Equals(Settings.TvAudioDeviceId, value.Id, StringComparison.OrdinalIgnoreCase)) return;
+                Settings.TvAudioDeviceId = value.Id;
+                Settings.TvAudioDeviceName = string.IsNullOrEmpty(value.Id) ? "" : value.Name;
+                Raise();
+                Changed();
+            }
+        }
     }
 }

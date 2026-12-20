@@ -140,16 +140,21 @@ namespace AutoTVSwitch.UI
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.Clear(Color.Transparent);
-                using var bg = RoundRect(0, 0, s - 1, s - 1, 7);
+                using var bg = RoundRect(1, 1, s - 3, s - 3, 7);
                 using Brush fill = tv
-                    ? new LinearGradientBrush(new Point(0, 0), new Point(s, s), Color.FromArgb(91, 140, 255), Color.FromArgb(139, 92, 255))
-                    : new SolidBrush(Color.FromArgb(58, 64, 80));
+                    ? new LinearGradientBrush(new Point(0, 0), new Point(s, s), Color.FromArgb(245, 247, 250), Color.FromArgb(204, 210, 220))
+                    : new LinearGradientBrush(new Point(0, 0), new Point(s, s), Color.FromArgb(52, 56, 64), Color.FromArgb(22, 24, 29));
                 g.FillPath(fill, bg);
-                using var pen = new Pen(Color.White, 2.4f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
-                using var screen = RoundRect(5.5f, 7f, 21f, 14f, 2.5f);
+                using var rim = new Pen(tv ? Color.FromArgb(255, 255, 255) : Color.FromArgb(130, 255, 255, 255), 1.1f);
+                g.DrawPath(rim, bg);
+                using var pen = new Pen(tv ? Color.FromArgb(18, 20, 24) : Color.FromArgb(246, 248, 250), 2.3f)
+                {
+                    LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round
+                };
+                using var screen = RoundRect(6.5f, 8f, 19f, 13f, 2.3f);
                 g.DrawPath(pen, screen);
-                g.DrawLine(pen, 11.5f, 25.5f, 20.5f, 25.5f);
-                g.DrawLine(pen, 16f, 21.5f, 16f, 25.5f);
+                g.DrawLine(pen, 11.5f, 24.5f, 20.5f, 24.5f);
+                g.DrawLine(pen, 16f, 21f, 16f, 24.5f);
             }
             var h = bmp.GetHicon();
             try
@@ -198,7 +203,7 @@ namespace AutoTVSwitch.UI
             protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
             {
                 var r = e.ImageRectangle;
-                using var pen = new Pen(Color.FromArgb(91, 140, 255), 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                using var pen = new Pen(Color.FromArgb(242, 244, 248), 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 float cx = r.Left + r.Width / 2f, cy = r.Top + r.Height / 2f;
                 e.Graphics.DrawLines(pen, new[] { new PointF(cx - 5, cy), new PointF(cx - 1.5f, cy + 3.5f), new PointF(cx + 5, cy - 4) });
@@ -214,9 +219,9 @@ namespace AutoTVSwitch.UI
 
         private sealed class DarkColors : ProfessionalColorTable
         {
-            private static readonly Color Bg = Color.FromArgb(24, 27, 34);
-            private static readonly Color Hover = Color.FromArgb(38, 44, 58);
-            private static readonly Color Line = Color.FromArgb(48, 54, 66);
+            private static readonly Color Bg = Color.FromArgb(20, 21, 25);
+            private static readonly Color Hover = Color.FromArgb(38, 40, 46);
+            private static readonly Color Line = Color.FromArgb(50, 52, 60);
             public override Color ToolStripDropDownBackground => Bg;
             public override Color ImageMarginGradientBegin => Bg;
             public override Color ImageMarginGradientMiddle => Bg;

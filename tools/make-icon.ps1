@@ -1,4 +1,4 @@
-# Generates src\AutoTVSwitch\Assets\app.ico (multi-size PNG icon frames).
+# Generates src\AutoTVSwitch\Assets\app.ico (calm smoked Liquid Glass squircle, multi-size PNG frames).
 param([string]$Out = "$PSScriptRoot\..\src\AutoTVSwitch\Assets\app.ico")
 Add-Type -AssemblyName System.Drawing
 
@@ -17,18 +17,45 @@ function New-Frame([int]$s) {
     $bmp = New-Object System.Drawing.Bitmap $s, $s
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = 'AntiAlias'
+    $g.PixelOffsetMode = 'HighQuality'
     $g.Clear([System.Drawing.Color]::Transparent)
-    $bg = New-RoundRect 0 0 ($s - 1) ($s - 1) ($s * 0.22)
-    $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.PointF 0, 0), (New-Object System.Drawing.PointF $s, $s), ([System.Drawing.Color]::FromArgb(255, 91, 140, 255)), ([System.Drawing.Color]::FromArgb(255, 139, 92, 255))
-    $g.FillPath($brush, $bg)
-    $pw = [Math]::Max(1.5, $s * 0.075)
-    $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), $pw
+
+    $pad = [Math]::Max(0.5, $s * 0.03)
+    $size = $s - 2 * $pad
+    $rad = $size * 0.24
+    $bg = New-RoundRect $pad $pad $size $size $rad
+
+    # Smoked obsidian-silver Liquid Glass base
+    $baseBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.PointF 0, 0), (New-Object System.Drawing.PointF $s, $s), ([System.Drawing.Color]::FromArgb(255, 48, 52, 60)), ([System.Drawing.Color]::FromArgb(255, 18, 20, 25))
+    $g.FillPath($baseBrush, $bg)
+
+    # Top frosted glass dome highlight
+    $g.SetClip($bg)
+    $domeH = $size * 0.46
+    $domeRect = New-Object System.Drawing.RectangleF $pad, $pad, $size, $domeH
+    $domeBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.PointF 0, $pad), (New-Object System.Drawing.PointF 0, ($pad + $domeH)), ([System.Drawing.Color]::FromArgb(88, 255, 255, 255)), ([System.Drawing.Color]::FromArgb(0, 255, 255, 255))
+    $g.FillRectangle($domeBrush, $domeRect)
+    $g.ResetClip()
+
+    # Specular crystal rim border
+    $rimW = [Math]::Max(1.0, $s * 0.035)
+    $rimBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.PointF 0, 0), (New-Object System.Drawing.PointF $s, $s), ([System.Drawing.Color]::FromArgb(165, 255, 255, 255)), ([System.Drawing.Color]::FromArgb(55, 255, 255, 255))
+    $rimPen = New-Object System.Drawing.Pen $rimBrush, $rimW
+    $g.DrawPath($rimPen, $bg)
+
+    # Minimalist crisp white display frame + stand
+    $pw = [Math]::Max(1.5, $s * 0.072)
+    $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(248, 250, 252)), $pw
     $pen.LineJoin = 'Round'
-    $tv = New-RoundRect ($s * 0.18) ($s * 0.22) ($s * 0.64) ($s * 0.44) ($s * 0.07)
+    $pen.StartCap = 'Round'
+    $pen.EndCap = 'Round'
+
+    $tv = New-RoundRect ($s * 0.21) ($s * 0.25) ($s * 0.58) ($s * 0.39) ($s * 0.065)
     $g.DrawPath($pen, $tv)
-    $pen.StartCap = 'Round'; $pen.EndCap = 'Round'
-    $g.DrawLine($pen, $s * 0.36, $s * 0.79, $s * 0.64, $s * 0.79)
-    $g.DrawLine($pen, $s * 0.5, $s * 0.66, $s * 0.5, $s * 0.79)
+    $g.DrawLine($pen, $s * 0.36, $s * 0.76, $s * 0.64, $s * 0.76)
+    $g.DrawLine($pen, $s * 0.5, $s * 0.64, $s * 0.5, $s * 0.76)
+
+    $rimPen.Dispose(); $rimBrush.Dispose(); $domeBrush.Dispose(); $baseBrush.Dispose(); $pen.Dispose()
     $g.Dispose()
     $ms = New-Object System.IO.MemoryStream
     $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)

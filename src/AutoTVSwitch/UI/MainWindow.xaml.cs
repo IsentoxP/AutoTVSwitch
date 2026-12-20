@@ -9,6 +9,8 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
+using Microsoft.Win32;
 using AutoTVSwitch.Core;
 using AutoTVSwitch.Display;
 using AutoTVSwitch.Native;
@@ -33,7 +35,8 @@ namespace AutoTVSwitch.UI
             _vm = vm;
             DataContext = vm;
             vm.LayoutUpdated += DrawLayout;
-            SourceInitialized += (_, _) => ApplyDarkTitleBar();
+            SourceInitialized += (_, _) => ApplyWindowStyle();
+            StateChanged += (_, _) => UpdateWindowChromeState();
             // Window is closed (not merely hidden) to free WPF memory while idling in the tray.
             Closed += (_, _) =>
             {
@@ -42,16 +45,32 @@ namespace AutoTVSwitch.UI
             };
         }
 
-        private void ApplyDarkTitleBar()
+        private void ApplyWindowStyle()
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             int on = 1;
             NativeMethods.DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int));          // DWMWA_USE_IMMERSIVE_DARK_MODE
-            int caption = 0x00110D0B;                                                    // COLORREF (BGR) of #0B0D11
-            NativeMethods.DwmSetWindowAttribute(hwnd, 35, ref caption, sizeof(int));     // DWMWA_CAPTION_COLOR
             int round = 2;
             NativeMethods.DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int));       // DWMWA_WINDOW_CORNER_PREFERENCE
+            int border = 0x00282624;                                                     // subtle smoked-glass border (BGR)
+            NativeMethods.DwmSetWindowAttribute(hwnd, 34, ref border, sizeof(int));      // DWMWA_BORDER_COLOR
         }
+
+        private void UpdateWindowChromeState()
+        {
+            if (RootGrid == null || MaxRestoreBtn == null) return;
+            bool max = WindowState == WindowState.Maximized;
+            RootGrid.Margin = max ? new Thickness(7) : new Thickness(0);
+            MaxRestoreBtn.Content = max ? "\uE923" : "\uE922";
+            MaxRestoreBtn.ToolTip = max ? "Restore" : "Maximize";
+        }
+
+        private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+        private void MaxRestore_Click(object sender, RoutedEventArgs e) =>
+            WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+        private void CloseWindow_Click(object sender, RoutedEventArgs e) => Close();
 
         protected override void OnClosing(CancelEventArgs e)
         {
@@ -75,7 +94,16 @@ namespace AutoTVSwitch.UI
             PageModes.Visibility = NavModes.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             PageSettings.Visibility = NavSettings.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             PageLog.Visibility = NavLog.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            if (NavSettings.IsChecked == true) _vm.Controller.Refresh();
+            if (NavSettings.IsChecked == true)
+            {
+                _vm.Controller.Refresh();
+                _vm.RefreshAudioDevices();
+            }
+        }
+
+        private void GoSettings_Click(object sender, RoutedEventArgs e)
+        {
+            NavSettings.IsChecked = true;
         }
 
         // ---------- overview ----------
@@ -96,7 +124,7 @@ namespace AutoTVSwitch.UI
             LayoutCanvas.Children.Clear();
             var active = _vm.Displays.Where(d => d.Active && d.Width > 0 && d.Height > 0).ToList();
             double cw = LayoutCanvas.ActualWidth, ch = LayoutCanvas.ActualHeight;
-            double pad = 24;
+            double pad = 26;
             if (active.Count == 0 || cw <= 2 * pad + 10 || ch <= 2 * pad + 10)
             {
                 if (active.Count == 0)
@@ -114,39 +142,87 @@ namespace AutoTVSwitch.UI
             double scale = Math.Min((cw - 2 * pad) / spanX, (ch - 2 * pad) / spanY);
             if (scale <= 0 || double.IsNaN(scale) || double.IsInfinity(scale)) return;
             double offX = (cw - spanX * scale) / 2, offY = (ch - spanY * scale) / 2;
-            bool isTv(DisplayInfo d) => d.Id.Equals(_vm.Settings.TvId, StringComparison.OrdinalIgnoreCase);
+            bool isTv(DisplayInfo d) => DisplayManager.MatchesId(d, _vm.Settings.TvId);
 
             foreach (var d in active)
             {
-                double gap = 4;
+                double gap = 6;
+                var glassBg = d.Primary
+                    ? new LinearGradientBrush(
+                        new GradientStopCollection
+                        {
+                            new(Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF), 0),
+                            new(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF), 0.55),
+                            new(Color.FromArgb(0x24, 0xE6, 0xEA, 0xF0), 1)
+                        },
+                        new Point(0, 0), new Point(1, 1))
+                    : new LinearGradientBrush(
+                        new GradientStopCollection
+                        {
+                            new(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF), 0),
+                            new(Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF), 0.55),
+                            new(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF), 1)
+                        },
+                        new Point(0, 0), new Point(1, 1));
+
                 var rect = new Border
                 {
                     Width = Math.Max(1, d.Width * scale - gap),
                     Height = Math.Max(1, d.Height * scale - gap),
-                    CornerRadius = new CornerRadius(8),
-                    BorderThickness = new Thickness(d.Primary ? 2 : 1),
-                    BorderBrush = d.Primary ? (Brush)FindResource("Accent") : new SolidColorBrush(Color.FromRgb(0x3A, 0x41, 0x52)),
-                    Background = new LinearGradientBrush(Color.FromRgb(0x1D, 0x24, 0x38), Color.FromRgb(0x18, 0x1B, 0x26), 45),
+                    CornerRadius = new CornerRadius(14),
+                    BorderThickness = new Thickness(d.Primary ? 1.4 : 1),
+                    BorderBrush = d.Primary ? (Brush)FindResource("GlassBorderActive") : (Brush)FindResource("GlassBorder"),
+                    Background = glassBg,
+                    ClipToBounds = true
                 };
-                var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                if (d.Primary)
+                {
+                    rect.Effect = new DropShadowEffect
+                    {
+                        Color = Colors.White,
+                        BlurRadius = 18,
+                        ShadowDepth = 0,
+                        Opacity = 0.12
+                    };
+                }
+
+                var inner = new Grid();
+                // Top specular glass sheen
+                inner.Children.Add(new Border
+                {
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Height = 1,
+                    Margin = new Thickness(12, 0, 12, 0),
+                    Background = (Brush)FindResource("GlassTopHighlight")
+                });
+
+                var sp = new StackPanel
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(8)
+                };
                 sp.Children.Add(new TextBlock
                 {
                     Text = isTv(d) ? "\uE7F4" : "\uE7F8",
                     FontFamily = (FontFamily)FindResource("Icons"), FontSize = 18,
-                    Foreground = (Brush)FindResource("Accent"), HorizontalAlignment = HorizontalAlignment.Center
+                    Foreground = d.Primary ? (Brush)FindResource("Text") : new SolidColorBrush(Color.FromRgb(0xB8, 0xBC, 0xC6)),
+                    HorizontalAlignment = HorizontalAlignment.Center
                 });
                 sp.Children.Add(new TextBlock
                 {
                     Text = isTv(d) ? _vm.Settings.TvName : (string.IsNullOrWhiteSpace(d.FriendlyName) ? d.Id : d.FriendlyName),
                     FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("Text"),
-                    HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis
+                    HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis
                 });
                 sp.Children.Add(new TextBlock
                 {
                     Text = $"{d.Width}×{d.Height} · {d.RefreshRate} Hz" + (d.Primary ? " · Primary" : ""),
                     FontSize = 11, Foreground = (Brush)FindResource("TextDim"), HorizontalAlignment = HorizontalAlignment.Center
                 });
-                rect.Child = sp;
+                inner.Children.Add(sp);
+                rect.Child = inner;
+
                 Canvas.SetLeft(rect, offX + (d.X - minX) * scale + gap / 2);
                 Canvas.SetTop(rect, offY + (d.Y - minY) * scale + gap / 2);
                 LayoutCanvas.Children.Add(rect);
@@ -186,12 +262,33 @@ namespace AutoTVSwitch.UI
             var modes = DisplayManager.GetSupportedModes(_vm.Settings.TvId);
             if (modes.Count == 0)
             {
-                _vm.SupportedTvModes.Add("TV is not currently active");
+                _vm.SupportedTvModes.Add(new SupportedModeItem { Label = "TV is not currently active" });
                 return;
             }
             foreach (var (w, h, hz) in modes.Where(m => m.w >= 1280))
-                _vm.SupportedTvModes.Add($"{w}×{h} @ {hz} Hz");
+                _vm.SupportedTvModes.Add(new SupportedModeItem { Width = w, Height = h, RefreshRate = hz, Label = $"{w}×{h} @ {hz} Hz" });
         }
+
+        private void AddSupportedMode_Click(object sender, RoutedEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.DataContext is SupportedModeItem item && item.IsSelectable)
+                _vm.AddModeFromPreset(item.Width, item.Height, item.RefreshRate);
+        }
+
+        private void BrowseLaunchApp_Click(object sender, RoutedEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.DataContext is not ModeEditVm vm) return;
+            var dlg = new OpenFileDialog
+            {
+                Title = "Select application to launch",
+                Filter = "Applications (*.exe;*.lnk;*.bat;*.cmd)|*.exe;*.lnk;*.bat;*.cmd|All files (*.*)|*.*",
+                CheckFileExists = true
+            };
+            if (dlg.ShowDialog(this) == true)
+                vm.LaunchApp = dlg.FileName;
+        }
+
+        private void RefreshAudio_Click(object sender, RoutedEventArgs e) => _vm.RefreshAudioDevices();
 
         private void Hotkey_PreviewKeyDown(object sender, KeyEventArgs e)
         {
@@ -242,6 +339,55 @@ namespace AutoTVSwitch.UI
             }
             _vm.ReloadDesktopMonitors();
             _vm.RebuildTiles();
+        }
+
+        private void BrowseAdb_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "Select adb.exe",
+                Filter = "ADB Executable (adb.exe)|adb.exe|Executable files (*.exe)|*.exe",
+                CheckFileExists = true
+            };
+            if (dlg.ShowDialog(this) == true)
+                _vm.AdbPath = dlg.FileName;
+        }
+
+        private async void DetectInputId_Click(object sender, RoutedEventArgs e)
+        {
+            if (_vm.IsTestingAdb) return;
+            Keyboard.ClearFocus();
+            _vm.IsTestingAdb = true;
+            _vm.AdbTestResult = "Detecting active HDMI input via ADB...";
+            try
+            {
+                var remote = App.Remote;
+                var adb = remote.FindAdb();
+                if (adb == null)
+                {
+                    _vm.AdbTestResult = "adb.exe not found. Install Android Platform-Tools or browse to adb.exe above.";
+                    return;
+                }
+                var detected = await System.Threading.Tasks.Task.Run(remote.DetectActiveInputId);
+                remote.ReleaseIfOnDemand();
+                if (string.IsNullOrEmpty(detected))
+                {
+                    _vm.AdbTestResult = "✗ " + remote.LastError;
+                }
+                else
+                {
+                    _vm.TvHdmiInputId = detected;
+                    _vm.AdbTestResult = $"✓ Detected active HDMI Input ID: {detected} (saved automatically).";
+                }
+            }
+            catch (Exception ex)
+            {
+                _vm.AdbTestResult = "✗ Detection failed: " + ex.Message;
+            }
+            finally
+            {
+                _vm.IsTestingAdb = false;
+            }
         }
 
         private async void TestAdb_Click(object sender, RoutedEventArgs e)

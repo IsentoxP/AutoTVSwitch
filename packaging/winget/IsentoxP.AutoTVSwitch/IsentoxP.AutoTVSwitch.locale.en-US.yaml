@@ -1,0 +1,34 @@
+# Created for submission to microsoft/winget-pkgs
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: IsentoxP.AutoTVSwitch
+PackageVersion: 1.1.0
+PackageLocale: en-US
+Publisher: IsentoxP
+PublisherUrl: https://github.com/IsentoxP
+PublisherSupportUrl: https://github.com/IsentoxP/AutoTVSwitch/issues
+PackageName: AutoTVSwitch
+PackageUrl: https://github.com/IsentoxP/AutoTVSwitch
+License: GPL-3.0
+LicenseUrl: https://github.com/IsentoxP/AutoTVSwitch/blob/main/LICENSE
+ShortDescription: Lightweight Liquid Glass Windows tray app to switch between desktop monitors and a TV, with audio, HDR, and optional Android TV / Fire OS ADB automation.
+Description: >-
+  AutoTVSwitch seamlessly switches between your multi-monitor Windows desktop and a connected TV
+  using the Windows CCD API, preserving exact monitor positions, refresh rates, and primary display.
+  Includes per-mode resolution, refresh rate, Windows HDR, optional app launch (e.g. Steam Big Picture),
+  automatic Windows audio output switching, and optional event-driven Android TV / Fire OS ADB automation.
+Tags:
+- display
+- monitor
+- tv
+- multi-monitor
+- htpc
+- hdr
+- audio
+- adb
+- android-tv
+- fire-tv
+- tray
+ReleaseNotesUrl: https://github.com/IsentoxP/AutoTVSwitch/releases/tag/v1.1.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

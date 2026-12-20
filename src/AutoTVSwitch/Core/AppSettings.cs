@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 namespace AutoTVSwitch.Core
 {
     public enum DlgMode { Unchanged, On, Off }
+    public enum HdrMode { Unchanged, On, Off }
 
     public sealed class MonitorSetting
     {
@@ -33,6 +34,8 @@ namespace AutoTVSwitch.Core
         public int RefreshRate { get; set; } = 60;
         public string Hotkey { get; set; } = "";
         public DlgMode Dlg { get; set; } = DlgMode.Unchanged;
+        public HdrMode Hdr { get; set; } = HdrMode.Unchanged;
+        public string LaunchApp { get; set; } = "";
 
         [JsonIgnore] public string Summary => $"{Width} × {Height} · {RefreshRate} Hz";
         [JsonIgnore] public string ResolutionLabel => Width >= 7680 ? "8K" : Width >= 3840 ? "4K" : Width >= 2560 ? "1440p" : Width >= 1920 ? "1080p" : $"{Height}p";
@@ -61,6 +64,12 @@ namespace AutoTVSwitch.Core
         public List<TvMode> TvModes { get; set; } = new();
         public string DefaultTvModeId { get; set; } = "";
         public bool DisableMonitorsInTvMode { get; set; } = true;
+
+        // Optional audio output switching
+        public string DesktopAudioDeviceId { get; set; } = "";
+        public string DesktopAudioDeviceName { get; set; } = "";
+        public string TvAudioDeviceId { get; set; } = "";
+        public string TvAudioDeviceName { get; set; } = "";
 
         // General
         public bool StartWithWindows { get; set; } = false;
@@ -132,6 +141,10 @@ namespace AutoTVSwitch.Core
             TvName = string.IsNullOrWhiteSpace(TvName) ? "TV" : TvName.Trim();
             DesktopHotkey = (DesktopHotkey ?? "").Trim();
             DefaultTvModeId = (DefaultTvModeId ?? "").Trim();
+            DesktopAudioDeviceId = (DesktopAudioDeviceId ?? "").Trim();
+            DesktopAudioDeviceName = (DesktopAudioDeviceName ?? "").Trim();
+            TvAudioDeviceId = (TvAudioDeviceId ?? "").Trim();
+            TvAudioDeviceName = (TvAudioDeviceName ?? "").Trim();
 
             DesktopMonitors = (DesktopMonitors ?? new List<MonitorSetting>())
                 .Where(m => m != null && !string.IsNullOrWhiteSpace(m.Id))
@@ -161,6 +174,7 @@ namespace AutoTVSwitch.Core
                 m.Height = Math.Clamp(m.Height, 200, 16384);
                 m.RefreshRate = Math.Clamp(m.RefreshRate, 1, 1000);
                 m.Hotkey = (m.Hotkey ?? "").Trim();
+                m.LaunchApp = (m.LaunchApp ?? "").Trim();
             }
 
             if (TvModes.All(m => m.Id != DefaultTvModeId))

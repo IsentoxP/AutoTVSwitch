@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -43,8 +45,8 @@ namespace AutoTVSwitch.Core
                 var s = _settings();
                 var displays = DisplayManager.GetDisplays();
                 Displays = displays;
-                bool tvActive = !string.IsNullOrWhiteSpace(s.TvId) && displays.Any(d => d.Active && Is(d.Id, s.TvId));
-                bool monActive = displays.Any(d => d.Active && s.DesktopMonitors.Any(m => Is(m.Id, d.Id)));
+                bool tvActive = !string.IsNullOrWhiteSpace(s.TvId) && displays.Any(d => d.Active && DisplayManager.MatchesId(d, s.TvId));
+                bool monActive = displays.Any(d => d.Active && s.DesktopMonitors.Any(m => DisplayManager.MatchesId(d, m.Id)));
                 State = tvActive && !monActive ? OutputState.Tv
                       : !tvActive && monActive ? OutputState.Desktop
                       : tvActive && monActive ? OutputState.Mixed
@@ -52,7 +54,7 @@ namespace AutoTVSwitch.Core
 
                 if (State == OutputState.Tv || State == OutputState.Mixed)
                 {
-                    var tv = displays.First(d => d.Active && Is(d.Id, s.TvId));
+                    var tv = displays.First(d => d.Active && DisplayManager.MatchesId(d, s.TvId));
                     // Match the active TV mode even if set externally (or running at half refresh rate, e.g. 48 -> 24 Hz).
                     var match = MatchTvMode(s.TvModes, tv.Width, tv.Height, tv.RefreshRate, ActiveTvModeId);
                     ActiveTvModeId = match?.Id;
@@ -80,8 +82,6 @@ namespace AutoTVSwitch.Core
             return null;
         }
 
-        private static bool Is(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
-
         public Task SwitchToDesktopAsync(string reason) => RunAsync(() =>
         {
             var s = _settings();
@@ -100,6 +100,12 @@ namespace AutoTVSwitch.Core
             {
                 Id = m.Id, Width = m.Width, Height = m.Height, RefreshRate = m.RefreshRate, X = m.X, Y = m.Y, Primary = m.Primary
             }).ToList());
+            if (!string.IsNullOrWhiteSpace(s.DesktopAudioDeviceId))
+            {
+                var (aok, achanged, amsg) = AudioManager.SetDefaultPlaybackDevice(s.DesktopAudioDeviceId, retryMs: 2500);
+                if (aok && achanged) Logger.Info(amsg);
+                else if (!aok) Logger.Warn("Audio switch skipped: " + amsg);
+            }
             Logger.Success($"Desktop monitors active ({sw.ElapsedMilliseconds / 1000.0:0.0} s; displays {tTopo / 1000.0:0.0} s{(oneStep ? ", single step" : "")}{(modes ? ", modes adjusted" : "")}).");
             return ("Desktop", "Desktop monitors are active.");
         });
@@ -120,17 +126,17 @@ namespace AutoTVSwitch.Core
 
             // Capture the current desktop configuration so returning to desktop is a single SetDisplayConfig call.
             var now = DisplayManager.GetDisplays();
-            var activeIds = now.Where(d => d.Active).Select(d => d.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            bool tvActiveNow = activeIds.Contains(s.TvId);
-            bool monActiveNow = s.DesktopMonitors.Any(m => activeIds.Contains(m.Id));
+            var activeDisplays = now.Where(d => d.Active).ToList();
+            bool tvActiveNow = activeDisplays.Any(d => DisplayManager.MatchesId(d, s.TvId));
+            bool monActiveNow = s.DesktopMonitors.Any(m => activeDisplays.Any(d => DisplayManager.MatchesId(d, m.Id)));
             if (!tvActiveNow && monActiveNow)
                 DisplayManager.SaveActiveConfig("desktop");
 
             var desiredIds = new List<string> { s.TvId };
             if (!s.DisableMonitorsInTvMode)
                 desiredIds.AddRange(s.DesktopMonitors.OrderByDescending(m => m.Primary).Select(m => m.Id));
-            var desiredSet = desiredIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            bool topologyAlreadyMatches = activeIds.SetEquals(desiredSet);
+            bool topologyAlreadyMatches = activeDisplays.Count == desiredIds.Count &&
+                desiredIds.All(id => activeDisplays.Any(d => DisplayManager.MatchesId(d, id)));
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
             string tvKey = $"tv:{mode.Id}:{mode.Width}x{mode.Height}@{mode.RefreshRate}:{(s.DisableMonitorsInTvMode ? "tv" : "mix")}:{s.TvId}";
@@ -215,9 +221,72 @@ namespace AutoTVSwitch.Core
 
             ActiveTvModeId = mode.Id;
             DisplayManager.SaveActiveConfig(tvKey);
+
+            if (mode.Hdr != HdrMode.Unchanged)
+            {
+                if (!topologyAlreadyMatches) Thread.Sleep(250);
+                var (hok, hchanged, hmsg) = DisplayManager.SetHdrState(s.TvId, mode.Hdr == HdrMode.On);
+                if (hok && hchanged) Logger.Info(hmsg);
+                else if (!hok) Logger.Warn("HDR toggle skipped: " + hmsg);
+            }
+
+            if (!string.IsNullOrWhiteSpace(s.TvAudioDeviceId))
+            {
+                var (aok, achanged, amsg) = AudioManager.SetDefaultPlaybackDevice(s.TvAudioDeviceId, retryMs: 3500);
+                if (aok && achanged) Logger.Info(amsg);
+                else if (!aok) Logger.Warn("Audio switch skipped: " + amsg);
+            }
+
+            if (!string.IsNullOrWhiteSpace(mode.LaunchApp))
+                TryLaunchApp(mode.LaunchApp);
+
             Logger.Success($"TV active: {mode.Name} ({mode.Summary}; picture in {tPicture / 1000.0:0.0} s{(oneStep ? ", single step" : "")}).");
             return (s.TvName, $"{mode.Name} · {mode.Summary}");
         });
+
+        internal static (string file, string args, bool isUri) ParseLaunchTarget(string raw)
+        {
+            var s = (raw ?? "").Trim();
+            if (string.IsNullOrEmpty(s)) return ("", "", false);
+            if (s.Contains("://", StringComparison.Ordinal)) return (s, "", true);
+            if (s.StartsWith('"'))
+            {
+                int end = s.IndexOf('"', 1);
+                if (end > 1) return (s[1..end].Trim(), s[(end + 1)..].Trim(), false);
+            }
+            if (File.Exists(s)) return (s, "", false);
+            int sp = s.IndexOf(' ');
+            if (sp > 0) return (s[..sp].Trim(), s[(sp + 1)..].Trim(), false);
+            return (s, "", false);
+        }
+
+        private static void TryLaunchApp(string target)
+        {
+            try
+            {
+                var (file, args, isUri) = ParseLaunchTarget(target);
+                if (string.IsNullOrEmpty(file)) return;
+
+                if (!isUri && file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    var procName = Path.GetFileNameWithoutExtension(file);
+                    if (!string.IsNullOrEmpty(procName) && Process.GetProcessesByName(procName).Length > 0)
+                    {
+                        Logger.Info($"App already running: {procName}.");
+                        return;
+                    }
+                }
+
+                var psi = new ProcessStartInfo(file) { UseShellExecute = true };
+                if (!string.IsNullOrEmpty(args)) psi.Arguments = args;
+                Process.Start(psi);
+                Logger.Info($"Launched app: {target}");
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Could not launch \"{target}\": {ex.Message}");
+            }
+        }
 
         private async Task RunAsync(Func<(string title, string text)> action)
         {
@@ -252,7 +321,7 @@ namespace AutoTVSwitch.Core
         public int CaptureDesktopArrangement()
         {
             var s = _settings();
-            var active = DisplayManager.GetDisplays().Where(d => d.Active && !Is(d.Id, s.TvId)).ToList();
+            var active = DisplayManager.GetDisplays().Where(d => d.Active && !DisplayManager.MatchesId(d, s.TvId)).ToList();
             if (active.Count == 0) return 0;
             s.DesktopMonitors = active.Select(d => new MonitorSetting
             {

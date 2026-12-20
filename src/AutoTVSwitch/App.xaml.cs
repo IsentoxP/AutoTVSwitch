@@ -25,6 +25,8 @@ namespace AutoTVSwitch
         private HotkeyManager? _hotkeys;
         private MainWindow? _window;
         private (bool, bool, string, string) _detectionKey;
+        private bool _lastAutoStart;
+        private int _displayEventSeq;
 
         public AppSettings Settings { get; private set; } = null!;
         public SwitchController Controller { get; private set; } = null!;
@@ -75,7 +77,8 @@ namespace AutoTVSwitch
             DisplayManager.Warning = Logger.Warn;
 
             Settings = AppSettings.Load();
-            Settings.Save();
+            if (!System.IO.File.Exists(System.IO.Path.Combine(AppSettings.Folder, "settings.json")))
+                Settings.Save();
             Remote = new TvRemote(() => Settings);
             Controller = new SwitchController(() => Settings, Remote);
             Controller.Changed += OnControllerChangedBackground;
@@ -95,6 +98,7 @@ namespace AutoTVSwitch
             _tray = new TrayIcon(this);
             _hotkeys = new HotkeyManager();
             RegisterHotkeys();
+            _lastAutoStart = Settings.StartWithWindows;
             AutoStart.Apply(Settings.StartWithWindows);
 
             _watcher = new TvWatcher(() => Settings, Remote);
@@ -137,7 +141,12 @@ namespace AutoTVSwitch
         private void OnDisplaySettingsChanged(object? sender, EventArgs e)
         {
             if (IsExiting) return;
-            Dispatcher.BeginInvoke(() => { if (!IsExiting && !Controller.Busy) Controller.Refresh(); });
+            int seq = Interlocked.Increment(ref _displayEventSeq);
+            Task.Delay(250).ContinueWith(_ =>
+            {
+                if (IsExiting || Volatile.Read(ref _displayEventSeq) != seq) return;
+                Dispatcher.BeginInvoke(() => { if (!IsExiting && !Controller.Busy) Controller.Refresh(); });
+            });
         }
 
         private void OnControllerChangedBackground()
@@ -183,11 +192,21 @@ namespace AutoTVSwitch
             Controller.Refresh();
             if (on && Controller.State != OutputState.Tv && Controller.State != OutputState.Mixed)
             {
+                if (string.IsNullOrWhiteSpace(Settings.TvId))
+                {
+                    Logger.Warn("Skipping automatic TV switch: no TV display selected in Settings yet.");
+                    return;
+                }
                 var mode = Settings.DefaultTvMode;
                 if (mode != null) _ = Controller.SwitchToTvAsync(mode, "automatic");
             }
             else if (!on && Controller.State != OutputState.Desktop)
             {
+                if (Settings.DesktopMonitors.Count == 0)
+                {
+                    Logger.Warn("Skipping automatic desktop switch: no desktop layout captured in Settings yet.");
+                    return;
+                }
                 _ = Controller.SwitchToDesktopAsync("automatic");
             }
         }
@@ -195,7 +214,11 @@ namespace AutoTVSwitch
         private void OnSettingsChanged()
         {
             RegisterHotkeys();
-            AutoStart.Apply(Settings.StartWithWindows);
+            if (_lastAutoStart != Settings.StartWithWindows)
+            {
+                _lastAutoStart = Settings.StartWithWindows;
+                AutoStart.Apply(Settings.StartWithWindows);
+            }
             ViewModel.RebuildTiles();
             var key = BuildDetectionKey();
             // Shut down background ADB watcher and adb server when ADB or Auto-Switch is turned off.
