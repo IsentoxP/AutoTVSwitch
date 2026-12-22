@@ -15,7 +15,9 @@
 
 AutoTVSwitch is for a PC that is connected to desk monitors and a TV. It turns the monitors off and the TV on, with the resolution, refresh rate, HDR setting and audio device you chose for it. Switching back restores every monitor to its old position and refresh rate.
 
-You can switch with a hotkey, from the tray or from a script. With an Android TV, Google TV or Fire TV it also happens by itself: select the PC's HDMI input on the TV and Windows switches over, press Home and you are back at the desk.
+You can switch with a hotkey, from the tray or from a script. With an Android TV, Google TV or Fire TV it can also happen by itself, after a [one-time setup](#automatic-switching): select the PC's HDMI input on the TV and Windows switches over, press Home and you are back at the desk.
+
+<img src="docs/images/how-it-works.svg" alt="Animation: HDMI 1 is selected on the TV, the desk monitors turn off and Windows appears on the TV. Pressing Home brings the monitors back." width="100%">
 
 <table>
   <tr>
@@ -68,7 +70,7 @@ If you don't want a permanent connection, turn off **Switch automatically on HDM
 
 <br>
 
-Some TVs turn off their network in standby, so ADB cannot reach them. Enter the TV's MAC address under **Settings → TV Display** to send a Wake-on-LAN packet first. Many TVs need this allowed in their own settings, often called *Wake on LAN*, *Quick Start* or *Network standby*, and some only support it over a cable. It does not need ADB. Not every TV turns its screen on this way; a Fire TV set I tested ignored the packet, while waking it through ADB worked.
+Some TVs turn off their network in standby, so ADB cannot reach them. Enter the TV's MAC address under **Settings → TV Display** to send a Wake-on-LAN packet first. You may have to allow this on the TV (*Wake on LAN*, *Quick Start* or *Network standby*), and not every TV supports it. My Fire TV set ignores the packet but wakes through ADB.
 
 </details>
 
