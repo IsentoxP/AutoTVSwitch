@@ -17,9 +17,9 @@ AutoTVSwitch is for a PC that is connected to desk monitors and a TV. It turns t
 
 You can switch with a hotkey, from the tray or from a script. With an Android TV, Google TV or Fire TV it can also happen by itself, after a [one-time setup](#automatic-switching): select the PC's HDMI input on the TV and Windows switches over, press Home and you are back at the desk.
 
-<a href="https://cdn.jsdelivr.net/gh/IsentoxP/AutoTVSwitch@main/docs/film.mp4"><img src="docs/images/film.jpg" alt="Watch the 18-second film: a living room where the picture moves from two desk monitors to the TV" width="100%"></a>
+<img src="docs/images/film.webp" alt="Film: HDMI 1 is selected on the TV in a living room, the desk monitors turn off and the PC appears on the TV. Pressing Home brings the desk monitors back." width="100%">
 
-<div align="center"><sub>Watch the 18-second film. It is a 3D rendering; the app on the screens is the real interface.</sub></div>
+<div align="center"><sub>3D rendering; the app on the screens is the real interface.</sub></div>
 
 <table>
   <tr>

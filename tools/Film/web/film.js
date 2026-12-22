@@ -1,6 +1,6 @@
 import { DURATION, FPS, CAPTIONS, camera, state, createScreens, smooth } from './story.js';
 import { buildRoom, MONITORS, TV, LAMP, REMOTE_AT, REMOTE_YAW } from './room.js';
-import { encode, check } from './encode.js';
+import { encode, check, webp } from './encode.js';
 
 const query = new URLSearchParams(location.search), num = (k, d) => query.has(k) ? +query.get(k) : d;
 const post = (path, body) => fetch(path, { method: 'POST', body });
@@ -146,6 +146,7 @@ async function main() {
   const W = num('w', 1920), H = Math.round(W * 9 / 16), spp = num('spp', 64), mode = query.get('mode');
   if (mode === 'check') return check({ query, num, FPS });
   if (mode === 'encode') return encode({ query, num, post, log, captions: CAPTIONS, smooth, FPS, DURATION });
+  if (mode === 'webp') return webp({ query, num, post, log, captions: CAPTIONS, smooth, FPS, DURATION });
   const render = await createRenderer(W, H);
   const times = mode === 'still' ? query.get('t').split(',').map(Number) : [];
   const total = mode === 'still' ? times.length : num('to', DURATION * FPS), first = num('from', 0), step = num('step', 1), began = performance.now(); let made = 0;

@@ -36,12 +36,8 @@ export async function encode({ query, num, post, log, captions, smooth, FPS, DUR
   if (!(await VideoEncoder.isConfigSupported(config)).supported) throw new Error('H.264 encoder not available');
   encoder.configure(config);
   for (let f = first; f < total; f++) {
-    const image = await load(f), t = f / FPS; g.drawImage(image, 0, 0); image.close();
-    if (num('captions', 0)) for (const [a, b, text] of captions) {
-      const k = smooth(a, a + 0.45, t) * (1 - smooth(b - 0.4, b, t)); if (k <= 0) continue;
-      g.globalAlpha = k; g.font = `600 ${H * 0.056}px "Segoe UI Variable Display","Segoe UI",sans-serif`; g.fillStyle = '#fff'; g.shadowColor = 'rgba(0,0,0,.75)'; g.shadowBlur = H * 0.025;
-      g.fillText(text, W * 0.05, H * 0.92 + (1 - smooth(a, a + 0.45, t)) * H * 0.012); g.globalAlpha = 1; g.shadowBlur = 0;
-    }
+    const image = await load(f); g.drawImage(image, 0, 0); image.close();
+    if (num('captions', 0)) caption(g, f / FPS, W, H, captions, smooth);
     const frame = new VideoFrame(toYuv(g.getImageData(0, 0, W, H).data, W, H, yuv), { format: 'I420', codedWidth: W, codedHeight: H, colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false }, timestamp: Math.round((f - first) * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
     encoder.encode(frame, { keyFrame: (f - first) % (FPS * 2) === 0 }); frame.close();
     while (encoder.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 2));
@@ -51,6 +47,36 @@ export async function encode({ query, num, post, log, captions, smooth, FPS, DUR
   if (chunks.some((c, i) => i && c.time <= chunks[i - 1].time)) throw new Error('Encoder reordered frames');
   const file = mux(chunks, avcC, W, H, FPS); await post(`/out/${query.get('name') ?? 'film.mp4'}`, file);
   return `${chunks.length} frames, ${(file.size / 1e6).toFixed(1)} MB`;
+}
+
+function caption(g, t, W, H, captions, smooth) {
+  for (const [a, b, text] of captions) {
+    const k = smooth(a, a + 0.45, t) * (1 - smooth(b - 0.4, b, t)); if (k <= 0) continue;
+    g.globalAlpha = k; g.font = `600 ${H * 0.056}px "Segoe UI Variable Display","Segoe UI",sans-serif`; g.fillStyle = '#fff'; g.shadowColor = 'rgba(0,0,0,.75)'; g.shadowBlur = H * 0.025;
+    g.fillText(text, W * 0.05, H * 0.92 + (1 - smooth(a, a + 0.45, t)) * H * 0.012); g.globalAlpha = 1; g.shadowBlur = 0;
+  }
+}
+
+// Frames to an animated WebP: unlike a video, a README plays it by itself
+export async function webp({ query, num, post, log, captions, smooth, FPS, DURATION }) {
+  const total = num('to', DURATION * FPS), step = num('step', 2), w = num('w', 1280), h = w * 9 / 16, u24 = v => new Uint8Array([v, v >> 8, v >> 16]), le32 = v => new Uint8Array([v, v >> 8, v >> 16, v >>> 24]);
+  const chunk = (type, ...parts) => { const body = bytes(...parts); return bytes(type, le32(body.length), body, zeros(body.length & 1)); };
+  const big = new OffscreenCanvas(1920, 1080), g = big.getContext('2d', { alpha: false }), small = new OffscreenCanvas(w, h), s = small.getContext('2d', { alpha: false }), frames = [];
+  s.imageSmoothingQuality = 'high';
+  for (let f = 0; f < total; f += step) {
+    const image = await createImageBitmap(await (await fetch(`/out/f${String(f).padStart(4, '0')}.png`)).blob()); g.drawImage(image, 0, 0, 1920, 1080); image.close();
+    caption(g, f / FPS, 1920, 1080, captions, smooth); s.drawImage(big, 0, 0, w, h);
+    const d = new Uint8Array(await (await small.convertToBlob({ type: 'image/webp', quality: num('q', 60) / 100 })).arrayBuffer()), v = new DataView(d.buffer);
+    let o = 12; while (String.fromCharCode(...d.subarray(o, o + 4)) !== 'VP8 ') { o += 8 + v.getUint32(o + 4, true); o += o & 1; if (o >= d.length) throw new Error('No VP8 data'); }
+    const size = v.getUint32(o + 4, true), ms = x => Math.round(x * 1000 / FPS);
+    frames.push(chunk('ANMF', zeros(6), u24(w - 1), u24(h - 1), u24(ms(f + step) - ms(f)), 2, d.subarray(o, o + 8 + size + (size & 1))));
+    if (f % 120 === 0) await log(`frame ${f}/${total}`);
+  }
+  const body = bytes('WEBP', chunk('VP8X', 2, zeros(3), u24(w - 1), u24(h - 1)), chunk('ANIM', zeros(4), zeros(2)), ...frames), file = new Blob([bytes('RIFF', le32(body.length), body)]);
+  const decoder = new ImageDecoder({ data: await file.arrayBuffer(), type: 'image/webp' }); await decoder.tracks.ready;
+  const { frameCount, repetitionCount } = decoder.tracks.selectedTrack, last = (await decoder.decode({ frameIndex: frameCount - 1 })).image;
+  await post(`/out/${query.get('name') ?? 'film.webp'}`, file);
+  return `${frameCount} frames, loops: ${repetitionCount}, ends at ${(last.timestamp + last.duration) / 1e6} s, ${last.codedWidth}x${last.codedHeight}, ${(file.size / 1e6).toFixed(1)} MB`;
 }
 
 // Canvas to limited-range BT.709 4:2:0, so the colors do not depend on the browser's own conversion

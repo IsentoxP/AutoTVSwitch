@@ -3,6 +3,7 @@
 //   mode=still&t=1,5,8&spp=128&w=960     single frames as PNG
 //   mode=frames&from=0&to=960&spp=256    numbered frames; existing ones are skipped
 //   mode=encode&name=film.mp4&captions=1 frames to H.264 MP4
+//   mode=webp&name=film.webp&w=1280&q=60 frames to an animated WebP
 using System.Diagnostics;
 using System.Net;
 
