@@ -93,6 +93,16 @@ namespace AutoTVSwitch.Native
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal struct DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2
+    {
+        public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+        public uint value;
+        public uint colorEncoding;
+        public uint bitsPerColorChannel;
+        public uint activeColorMode;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE
     {
         public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
@@ -167,6 +177,9 @@ namespace AutoTVSwitch.Native
         public const uint DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME = 2;
         public const uint DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO = 9;
         public const uint DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE = 10;
+        // Windows 11 24H2 and later
+        public const uint DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2 = 15;
+        public const uint DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE = 16;
 
         public const int ERROR_SUCCESS = 0;
         public const int ERROR_INSUFFICIENT_BUFFER = 122;
@@ -214,6 +227,9 @@ namespace AutoTVSwitch.Native
 
         [DllImport("user32.dll")]
         public static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO requestPacket);
+
+        [DllImport("user32.dll")]
+        public static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 requestPacket);
 
         [DllImport("user32.dll")]
         public static extern int DisplayConfigSetDeviceInfo(ref DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE setPacket);

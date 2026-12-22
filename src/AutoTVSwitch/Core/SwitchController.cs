@@ -21,6 +21,8 @@ namespace AutoTVSwitch.Core
         private volatile bool _busy;
         private volatile bool _tvWokenByApp;
         private long _lastTvWakeTicks;
+        private string? _queuedDesktopReason;
+        private CancellationTokenSource? _audioHold;
 
         public OutputState State { get; private set; } = OutputState.Unknown;
         /// <summary>ID of the TV mode currently active (null if unknown or on desktop).</summary>
@@ -93,12 +95,49 @@ namespace AutoTVSwitch.Core
             Interlocked.Exchange(ref _lastTvWakeTicks, 0);
         }
 
-        public Task SwitchToDesktopAsync(string reason, bool returnTvHome = false) => RunAsync(() =>
+        /// <summary>
+        /// Plans the desktop restore for the monitors that are connected right now. A monitor that is switched off or
+        /// unplugged must never block the way back to the desktop, so the layout is re-anchored on the first remaining one.
+        /// </summary>
+        internal static List<DisplayModeRequest> PlanDesktop(IReadOnlyList<MonitorSetting> saved, Func<string, bool> isConnected)
+        {
+            var available = saved.Where(m => isConnected(m.Id)).OrderByDescending(m => m.Primary).ToList();
+            if (available.Count == 0) return new();
+            var primary = available[0];
+            return available.Select(m => new DisplayModeRequest
+            {
+                Id = m.Id, Width = m.Width, Height = m.Height, RefreshRate = m.RefreshRate,
+                X = m.X - primary.X, Y = m.Y - primary.Y, Orientation = m.Orientation, Primary = m == primary
+            }).ToList();
+        }
+
+        public Task SwitchToDesktopAsync(string reason, bool returnTvHome = false)
+        {
+            // Never drop a manual "back to desktop": it is the way out when a running TV switch leaves no picture.
+            if (Busy && returnTvHome)
+            {
+                Logger.Info("Desktop switch queued until the current switch has finished.");
+                _queuedDesktopReason = reason;
+                return Task.CompletedTask;
+            }
+            return RunDesktopSwitch(reason, returnTvHome);
+        }
+
+        private Task RunDesktopSwitch(string reason, bool returnTvHome) => RunAsync(() =>
         {
             var s = _settings();
             if (s.DesktopMonitors.Count == 0)
                 throw new DisplayException("No desktop monitors saved. Open Settings and capture your desktop layout first.");
             bool wasOnTv = State is OutputState.Tv or OutputState.Mixed;
+            // Checked before anything is sent to the TV: without a monitor to return to, the TV must keep showing the PC.
+            var connected = DisplayManager.WaitForConnected(s.DesktopMonitors.Select(m => m.Id).ToList(), 2000);
+            var plan = PlanDesktop(s.DesktopMonitors, connected.Contains);
+            if (plan.Count == 0)
+                throw new DisplayException("None of the saved desktop monitors is connected.");
+            bool allConnected = plan.Count == s.DesktopMonitors.Count;
+            if (!allConnected)
+                Logger.Warn("Not connected, skipped: " + string.Join(", ", s.DesktopMonitors.Where(m => !connected.Contains(m.Id)).Select(m => m.Name)) + ".");
+
             bool useRemote = _remote.IsConfigured && s.UseAdb;
             bool wasWokenByApp = _tvWokenByApp;
             long wakeTicks = Interlocked.Read(ref _lastTvWakeTicks);
@@ -115,18 +154,14 @@ namespace AutoTVSwitch.Core
             }
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            bool oneStep = DisplayManager.RestoreSavedConfig("desktop");
+            bool oneStep = allConnected && DisplayManager.RestoreSavedConfig("desktop");
             if (!oneStep)
             {
-                DisplayManager.SetActiveDisplays(s.DesktopMonitors.OrderByDescending(m => m.Primary).Select(m => m.Id).ToList());
+                DisplayManager.SetActiveDisplays(plan.Select(m => m.Id).ToList());
                 Thread.Sleep(150);
             }
             long tTopo = sw.ElapsedMilliseconds;
-            bool modes = DisplayManager.ApplyModes(s.DesktopMonitors.Select(m => new DisplayModeRequest
-            {
-                Id = m.Id, Width = m.Width, Height = m.Height, RefreshRate = m.RefreshRate,
-                X = m.X, Y = m.Y, Orientation = m.Orientation, Primary = m.Primary
-            }).ToList());
+            bool modes = DisplayManager.ApplyModes(plan);
 
             if (s.DesktopHdr != HdrMode.Unchanged)
             {
@@ -135,7 +170,7 @@ namespace AutoTVSwitch.Core
                 int changedCount = 0;
                 int okCount = 0;
                 string? lastErr = null;
-                foreach (var m in s.DesktopMonitors)
+                foreach (var m in plan)
                 {
                     var (hok, hchanged, hmsg) = DisplayManager.SetHdrState(m.Id, enableHdr);
                     if (hok)
@@ -153,9 +188,7 @@ namespace AutoTVSwitch.Core
 
             if (!string.IsNullOrWhiteSpace(s.DesktopAudioDeviceId))
             {
-                var (aok, achanged, amsg) = AudioManager.SetDefaultPlaybackDevice(s.DesktopAudioDeviceId, retryMs: 2500);
-                if (aok && achanged) Logger.Info(amsg);
-                else if (!aok) Logger.Warn("Audio switch skipped: " + amsg);
+                SwitchAudio(s.DesktopAudioDeviceId, retryMs: 2500);
             }
 
             if (wasOnTv && !string.IsNullOrWhiteSpace(s.DesktopReturnApp))
@@ -187,10 +220,20 @@ namespace AutoTVSwitch.Core
             Logger.Info($"Switching to TV: {mode.Name} – {mode.Summary} ({reason})...");
             bool useRemote = _remote.IsConfigured && s.UseAdb;
 
+            bool wolSent = wakeTv && !string.IsNullOrEmpty(s.TvMacAddress) && WakeOnLan.Send(s.TvMacAddress);
+            if (wolSent) Logger.Info("Sent Wake-on-LAN packet to the TV.");
+
             if (wakeTv && useRemote && s.WakeTvOnManualSwitch)
             {
                 Logger.Info($"Waking TV and selecting HDMI {s.TvHdmiPort}...");
-                if (_remote.WakeAndSelectInput())
+                bool selected = _remote.WakeAndSelectInput();
+                if (!selected && wolSent)
+                {
+                    // The network stack of a TV in deep standby needs a few seconds after the magic packet.
+                    Thread.Sleep(4000);
+                    selected = _remote.WakeAndSelectInput(forceReconnect: true);
+                }
+                if (selected)
                 {
                     _tvWokenByApp = true;
                     Interlocked.Exchange(ref _lastTvWakeTicks, DateTime.UtcNow.Ticks);
@@ -198,17 +241,23 @@ namespace AutoTVSwitch.Core
                 else Logger.Warn("Could not wake TV via ADB: " + _remote.LastError);
             }
 
+            // A TV that is just waking up needs a moment before Windows sees it on the HDMI port.
+            if (DisplayManager.WaitForConnected(new[] { s.TvId }, wakeTv ? 8000 : 3000).Count == 0)
+                throw new DisplayException($"{s.TvName} is not connected. Check that it is switched on and the HDMI cable is plugged in.");
+
             // Capture the current desktop configuration so returning to desktop is a single SetDisplayConfig call.
             var now = DisplayManager.GetDisplays();
             var activeDisplays = now.Where(d => d.Active).ToList();
             bool tvActiveNow = activeDisplays.Any(d => DisplayManager.MatchesId(d, s.TvId));
+            var companions = s.DisableMonitorsInTvMode
+                ? new List<MonitorSetting>()
+                : s.DesktopMonitors.Where(m => now.Any(d => d.Connected && DisplayManager.MatchesId(d, m.Id))).ToList();
             bool monActiveNow = s.DesktopMonitors.Any(m => activeDisplays.Any(d => DisplayManager.MatchesId(d, m.Id)));
             if (!tvActiveNow && monActiveNow)
                 DisplayManager.SaveActiveConfig("desktop");
 
             var desiredIds = new List<string> { s.TvId };
-            if (!s.DisableMonitorsInTvMode)
-                desiredIds.AddRange(s.DesktopMonitors.OrderByDescending(m => m.Primary).Select(m => m.Id));
+            desiredIds.AddRange(companions.OrderByDescending(m => m.Primary).Select(m => m.Id));
             bool topologyAlreadyMatches = activeDisplays.Count == desiredIds.Count &&
                 desiredIds.All(id => activeDisplays.Any(d => DisplayManager.MatchesId(d, id)));
 
@@ -227,11 +276,11 @@ namespace AutoTVSwitch.Core
             {
                 new() { Id = s.TvId, Width = mode.Width, Height = mode.Height, RefreshRate = mode.RefreshRate, X = 0, Y = 0, Primary = true }
             };
-            if (!s.DisableMonitorsInTvMode)
+            if (companions.Count > 0)
             {
                 // TV becomes primary; desktop monitors preserve their relative layout to the left of it.
-                int offset = s.DesktopMonitors.Count == 0 ? 0 : s.DesktopMonitors.Max(m => m.X + m.Width);
-                requests.AddRange(s.DesktopMonitors.Select(m => new DisplayModeRequest
+                int offset = companions.Max(m => m.X + m.Width);
+                requests.AddRange(companions.Select(m => new DisplayModeRequest
                 {
                     Id = m.Id, Width = m.Width, Height = m.Height, RefreshRate = m.RefreshRate,
                     X = m.X - offset, Y = m.Y, Orientation = m.Orientation
@@ -307,9 +356,7 @@ namespace AutoTVSwitch.Core
 
             if (!string.IsNullOrWhiteSpace(s.TvAudioDeviceId))
             {
-                var (aok, achanged, amsg) = AudioManager.SetDefaultPlaybackDevice(s.TvAudioDeviceId, retryMs: 3500);
-                if (aok && achanged) Logger.Info(amsg);
-                else if (!aok) Logger.Warn("Audio switch skipped: " + amsg);
+                SwitchAudio(s.TvAudioDeviceId, retryMs: 3500);
             }
 
             if (!string.IsNullOrWhiteSpace(mode.LaunchApp))
@@ -318,6 +365,19 @@ namespace AutoTVSwitch.Core
             Logger.Success($"TV active: {mode.Name} ({mode.Summary}; picture in {tPicture / 1000.0:0.0} s{(oneStep ? ", single step" : "")}).");
             return (s.TvName, $"{mode.Name} · {mode.Summary}");
         });
+
+        private void SwitchAudio(string deviceId, int retryMs)
+        {
+            var (ok, changed, message) = AudioManager.SetDefaultPlaybackDevice(deviceId, retryMs);
+            if (!ok) { Logger.Warn("Audio switch skipped: " + message); return; }
+            if (changed) Logger.Info(message);
+            var hold = new CancellationTokenSource();
+            _audioHold = hold;
+            Task.Run(() => AudioManager.HoldDefaultPlaybackDevice(deviceId, 4000, hold.Token));
+        }
+
+        /// <summary>Stops guarding the audio output, e.g. because the user picked another device.</summary>
+        public void ReleaseAudio() => Interlocked.Exchange(ref _audioHold, null)?.Cancel();
 
         internal static (string file, string args, bool isUri) ParseLaunchTarget(string raw)
         {
@@ -330,6 +390,16 @@ namespace AutoTVSwitch.Core
                 if (end > 1) return (s[1..end].Trim(), s[(end + 1)..].Trim(), false);
             }
             if (File.Exists(s)) return (s, "", false);
+            if (Path.IsPathRooted(s))
+            {
+                // Unquoted path with spaces and arguments: C:\Program Files\Kodi\kodi.exe -fs
+                foreach (var ext in new[] { ".exe ", ".bat ", ".cmd ", ".lnk " })
+                {
+                    int at = s.IndexOf(ext, StringComparison.OrdinalIgnoreCase);
+                    if (at > 0) return (s[..(at + 4)], s[(at + 5)..].Trim(), false);
+                }
+                return (s, "", false);
+            }
             int sp = s.IndexOf(' ');
             if (sp > 0) return (s[..sp].Trim(), s[(sp + 1)..].Trim(), false);
             return (s, "", false);
@@ -446,6 +516,7 @@ namespace AutoTVSwitch.Core
             }
             Busy = true;
             Changed?.Invoke();
+            ReleaseAudio();
             try
             {
                 var (title, text) = await Task.Run(action);
@@ -463,6 +534,8 @@ namespace AutoTVSwitch.Core
                 Busy = false;
                 _gate.Release();
                 Refresh(force: true);
+                var queued = Interlocked.Exchange(ref _queuedDesktopReason, null);
+                if (queued != null) _ = RunDesktopSwitch(queued, returnTvHome: true);
             }
         }
 

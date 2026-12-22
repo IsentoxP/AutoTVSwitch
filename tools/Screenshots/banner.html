@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<!-- Source of docs/banner.png (1600x900) and docs/social-preview.png (1280x640, open with #social).
+     Rendered by tools/Screenshots/render.ps1; expects the screenshots in docs/images. -->
+<html lang="en"><head><meta charset="utf-8"><title>AutoTVSwitch banner</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:1600px;height:900px;overflow:hidden;position:relative;background:#0b0c0f;color:#f4f5f7;
+  font-family:"Segoe UI Variable Display","Segoe UI",sans-serif}
+.scene{position:absolute;left:0;top:0;width:1600px;height:900px}
+.wall{position:absolute;inset:0;background:
+  radial-gradient(900px 620px at 1080px 470px,rgba(226,231,240,.32),transparent 70%),
+  radial-gradient(700px 500px at 120px 0,rgba(255,255,255,.07),transparent 70%),
+  linear-gradient(180deg,#14161a,#0d0e11 78%)}
+.floor{position:absolute;left:0;right:0;top:774px;bottom:0;background:linear-gradient(180deg,#1b1d22,#0b0c0f 85%);border-top:1px solid rgba(255,255,255,.10)}
+.glow{position:absolute;left:600px;top:774px;width:960px;height:120px;background:radial-gradient(50% 100% at 50% 0,rgba(230,235,244,.22),transparent 100%)}
+header{position:absolute;left:72px;top:56px;right:72px}
+h1{font-size:74px;line-height:1.04;font-weight:600;letter-spacing:-1.8px}
+.name{position:absolute;right:0;top:10px;font-size:26px;font-weight:600;display:flex;align-items:center;gap:14px}
+.name svg{width:44px;height:44px}
+.mon{position:absolute;width:232px;height:140px;border-radius:9px;background:linear-gradient(150deg,#1c1e23,#101115);border:2px solid #3a3d45;top:570px}
+.mon i{position:absolute;right:12px;bottom:8px;width:5px;height:5px;border-radius:50%;background:#6a6e78}
+.mon:after{content:"";position:absolute;left:50%;top:138px;width:20px;height:28px;margin-left:-10px;background:#2b2e35}
+.mon:before{content:"";position:absolute;left:50%;top:164px;width:92px;height:6px;margin-left:-46px;border-radius:3px;background:#3a3d45}
+.desk{position:absolute;left:44px;top:742px;width:548px;height:12px;border-radius:4px;background:linear-gradient(180deg,#4a4e58,#2a2d33)}
+.leg{position:absolute;top:754px;width:10px;height:92px;background:linear-gradient(180deg,#2e3138,#17181c)}
+.tv{position:absolute;left:706px;top:226px;width:822px;height:478px;border-radius:12px;background:#050506;border:3px solid #555963;
+  box-shadow:0 0 130px rgba(226,232,242,.34),0 30px 60px rgba(0,0,0,.5);overflow:hidden}
+.tv img{position:absolute;left:-4px;top:-4px;width:824px;filter:brightness(1.35)}
+.stand{position:absolute;left:648px;top:752px;width:920px;height:72px;border-radius:8px;background:linear-gradient(180deg,#2b2e35,#17181c);border:1px solid rgba(255,255,255,.11)}
+.stand:after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(0,0,0,.55)}
+svg.path{position:absolute;left:0;top:0}
+.cap{position:absolute;font-size:25px;line-height:1.3;color:#b9bec8}
+.cap small{display:block;margin-top:14px;font-size:20px;color:#9a9faa}
+.cap b{color:#f4f5f7;font-weight:600}
+body.social{width:1280px;height:640px}
+body.social .scene{transform-origin:0 0;transform:scale(.8);top:-10px}
+</style></head><body>
+<script>if(location.hash==="#social")document.body.className="social"</script>
+<div class="scene">
+<div class="wall"></div><div class="floor"></div><div class="glow"></div>
+<header>
+  <h1>Pick the HDMI input.<br>Windows follows.</h1>
+  <div class="name"><svg viewBox="0 0 44 44" fill="none" stroke="#f4f5f7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="1" width="42" height="42" rx="12" fill="#24262c" stroke="rgba(255,255,255,.35)" stroke-width="1.2"/><rect x="10" y="11.500" width="24" height="16.500" rx="3"/><path d="M22 28v5M15.500 33h13"/></svg>AutoTVSwitch</div>
+</header>
+<div class="cap" style="left:74px;top:246px;width:530px">Your monitors go dark, the TV takes over with its own resolution, HDR and sound. <b>Press Home and the desk is back as it was.</b><small>Automatic with Android TV, Google TV and Fire TV.<br>One hotkey with any other TV.</small></div>
+<svg class="path" width="1600" height="900" fill="none"><path d="M318 552 C340 500 500 500 676 500" stroke="rgba(255,255,255,.55)" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 12"/><path d="M664 489l16 11-16 11" stroke="rgba(255,255,255,.75)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<div class="mon" style="left:74px"><i></i></div><div class="mon" style="left:326px"><i></i></div>
+<div class="desk"></div><div class="leg" style="left:72px"></div><div class="leg" style="left:554px"></div>
+<svg class="path" width="1600" height="900"><path d="M860 704l-34 48h16l34-48zM1374 704l34 48h-16l-34-48z" fill="#4a4e58"/></svg>
+<div class="stand"></div>
+<div class="tv"><img src="../../docs/images/overview-tv.png" alt=""></div>
+</div>
+</body></html>

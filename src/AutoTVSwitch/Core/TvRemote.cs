@@ -70,13 +70,26 @@ namespace AutoTVSwitch.Core
 
         // True once this process has invoked adb (meaning an adb server may be running).
         private static volatile bool _usedAdb;
+        // An adb server that was already running belongs to another tool (e.g. Android Studio) and is left alone.
+        private static volatile bool _foreignServer;
 
         private static Process StartTracked(ProcessStartInfo psi)
         {
+            if (!_usedAdb) _foreignServer = IsAdbServerRunning();
             _usedAdb = true;
             var p = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start adb.exe.");
             try { if (Job != IntPtr.Zero) NativeMethods.AssignProcessToJobObject(Job, p.Handle); } catch { }
             return p;
+        }
+
+        private static bool IsAdbServerRunning()
+        {
+            try
+            {
+                return System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties()
+                    .GetActiveTcpListeners().Any(l => l.Port == 5037);
+            }
+            catch { return false; }
         }
 
         public bool IsConfigured => !string.IsNullOrWhiteSpace(_settings().TvAdbAddress) && FindAdb() != null;
@@ -333,7 +346,7 @@ namespace AutoTVSwitch.Core
         }
 
         /// <summary>Wakes the TV and selects the configured HDMI port.</summary>
-        public bool WakeAndSelectInput()
+        public bool WakeAndSelectInput(bool forceReconnect = false)
         {
             var st = Poll();
             if (st != null && st.OnHdmi) return true;
@@ -341,7 +354,7 @@ namespace AutoTVSwitch.Core
             {
                 try
                 {
-                    if (!EnsureConnected()) return false;
+                    if (!EnsureConnected(forceReconnect)) return false;
                     int port = Math.Clamp(_settings().TvHdmiPort, 1, 4);
                     var cmd = st is { Awake: true }
                         ? $"input keyevent KEYCODE_TV_INPUT_HDMI_{port}"
@@ -599,7 +612,7 @@ namespace AutoTVSwitch.Core
 
         private void KillServer()
         {
-            try { Run(4000, "kill-server"); } catch { }
+            if (!_foreignServer) { try { Run(4000, "kill-server"); } catch { } }
             _scriptsPushedTo = null;
             _usedAdb = false;
         }

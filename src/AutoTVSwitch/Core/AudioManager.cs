@@ -118,6 +118,23 @@ namespace AutoTVSwitch.Core
             }
         }
 
+        /// <summary>
+        /// Keeps the device selected while Windows settles. When the audio endpoint of a TV appears or disappears, Windows
+        /// picks a new default on its own, often shortly after the display switch, and would undo the user's choice.
+        /// </summary>
+        public static void HoldDefaultPlaybackDevice(string deviceId, int durationMs, CancellationToken ct)
+        {
+            var deadline = Environment.TickCount64 + durationMs;
+            while (Environment.TickCount64 < deadline && !ct.WaitHandle.WaitOne(300))
+            {
+                var target = GetPlaybackDevices(includeUnplugged: false)
+                    .FirstOrDefault(d => d.Id.Equals(deviceId, StringComparison.OrdinalIgnoreCase));
+                if (target == null || target.IsDefault || ct.IsCancellationRequested) continue;
+                if (ApplyDefaultEndpoint(target.Id, target.Name).ok)
+                    Logger.Info($"Windows changed the audio output; set back to {target.Name}.");
+            }
+        }
+
         private static (bool ok, bool changed, string message) ApplyDefaultEndpoint(string deviceId, string deviceName)
         {
             IPolicyConfig? policy = null;

@@ -14,12 +14,9 @@ namespace AutoTVSwitch
     public partial class App : Application
     {
         private const string MutexName = "AutoTVSwitch.SingleInstance.v1";
-        private const string ShowEventName = "AutoTVSwitch.ShowWindow.v1";
-        private const string ExitEventName = "AutoTVSwitch.Exit.v1";
 
         private Mutex? _mutex;
-        private EventWaitHandle? _showEvent;
-        private EventWaitHandle? _exitEvent;
+        private readonly CancellationTokenSource _commandCts = new();
         private TrayIcon? _tray;
         private TvWatcher? _watcher;
         private HotkeyManager? _hotkeys;
@@ -38,34 +35,17 @@ namespace AutoTVSwitch
         protected override void OnStartup(StartupEventArgs e)
         {
             _mutex = new Mutex(true, MutexName, out bool first);
-            bool exitRequest = e.Args.Any(a => a.Equals("--exit", StringComparison.OrdinalIgnoreCase));
-            if (!first || exitRequest)
+            var command = RemoteCommand.Parse(e.Args);
+            if (!first || command.Kind == CommandKind.Exit)
             {
-                // Already running: signal the active instance to show its window, or exit cleanly with --exit.
-                try
-                {
-                    using var existing = EventWaitHandle.OpenExisting(exitRequest ? ExitEventName : ShowEventName);
-                    existing.Set();
-                }
-                catch { }
+                // Already running: hand the command to the active instance and leave.
+                bool delivered = first || command.Kind == CommandKind.Tray || command.Send(RemoteCommand.PipeName);
                 if (first) { try { _mutex.ReleaseMutex(); } catch { } }
                 _mutex.Dispose();
                 _mutex = null;
-                Shutdown();
+                Shutdown(delivered ? 0 : 1);
                 return;
             }
-            _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
-            new Thread(() =>
-            {
-                try { while (!IsExiting && _showEvent.WaitOne()) Dispatcher.BeginInvoke(ShowMainWindow); }
-                catch (ObjectDisposedException) { }
-            }) { IsBackground = true }.Start();
-            _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
-            new Thread(() =>
-            {
-                try { if (!IsExiting && _exitEvent.WaitOne()) Dispatcher.BeginInvoke(ExitApp); }
-                catch (ObjectDisposedException) { }
-            }) { IsBackground = true }.Start();
 
             DispatcherUnhandledException += (_, ex) =>
             {
@@ -121,9 +101,12 @@ namespace AutoTVSwitch
             ViewModel.RebuildTiles();
             Controller.Refresh();
 
-            bool startHidden = e.Args.Any(a => a.Equals("--tray", StringComparison.OrdinalIgnoreCase)) || Settings.StartMinimized;
-            if (!startHidden) ShowMainWindow();
+            if (command.Kind == CommandKind.Show && !Settings.StartMinimized) ShowMainWindow();
             else TrimMemory();
+            if (command.Kind is not (CommandKind.Show or CommandKind.Tray)) Execute(command);
+
+            _ = Task.Run(() => RemoteCommand.ListenAsync(RemoteCommand.PipeName,
+                c => Dispatcher.BeginInvoke(() => Execute(c)), _commandCts.Token));
         }
 
         private (bool, bool, string, string) BuildDetectionKey() =>
@@ -261,6 +244,32 @@ namespace AutoTVSwitch
         public void SwitchToDesktop(string reason) => _ = Controller.SwitchToDesktopAsync(reason, returnTvHome: true);
         public void SwitchToTv(TvMode mode, string reason) => _ = Controller.SwitchToTvAsync(mode, reason, wakeTv: true);
 
+        /// <summary>Runs a command received from the command line (see <see cref="RemoteCommand"/>).</summary>
+        private void Execute(RemoteCommand command)
+        {
+            if (IsExiting) return;
+            switch (command.Kind)
+            {
+                case CommandKind.Show: ShowMainWindow(); break;
+                case CommandKind.Exit: ExitApp(); break;
+                case CommandKind.Desktop: SwitchToDesktop("command line"); break;
+                case CommandKind.Tv: SwitchToNamedTvMode(command.Argument); break;
+                case CommandKind.Toggle:
+                    Controller.Refresh();
+                    if (Controller.State is OutputState.Tv or OutputState.Mixed) SwitchToDesktop("command line");
+                    else SwitchToNamedTvMode("");
+                    break;
+            }
+        }
+
+        private void SwitchToNamedTvMode(string name)
+        {
+            var mode = RemoteCommand.FindMode(Settings, name);
+            if (mode != null) { SwitchToTv(mode, "command line"); return; }
+            Logger.Warn($"Unknown TV mode \"{name}\". Available: {string.Join(", ", Settings.TvModes.Select(m => m.Name))}.");
+            _tray?.ShowNotification("Unknown TV mode", name, true);
+        }
+
         public void ShowMainWindow()
         {
             if (IsExiting) return;
@@ -313,8 +322,7 @@ namespace AutoTVSwitch
                 _hotkeys?.Dispose();
             }
             _tray?.Dispose();
-            try { _showEvent?.Dispose(); } catch { }
-            try { _exitEvent?.Dispose(); } catch { }
+            _commandCts.Cancel();
             try { _mutex?.ReleaseMutex(); } catch { }
             try { _mutex?.Dispose(); } catch { }
             base.OnExit(e);

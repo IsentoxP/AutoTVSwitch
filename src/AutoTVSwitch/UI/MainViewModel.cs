@@ -423,6 +423,19 @@ namespace AutoTVSwitch.UI
         public string TvAdbAddress { get => Settings.TvAdbAddress; set { Settings.TvAdbAddress = value.Trim(); Raise(); Changed(); } }
         public string TvHdmiInputId { get => Settings.TvHdmiInputId; set { Settings.TvHdmiInputId = value.Trim(); Raise(); Changed(); } }
         public int TvHdmiPort { get => Settings.TvHdmiPort; set { Settings.TvHdmiPort = Math.Clamp(value, 1, 4); Raise(); Changed(); } }
+        public string TvMacAddress
+        {
+            get => Settings.TvMacAddress;
+            set
+            {
+                var mac = WakeOnLan.ParseMac(value);
+                // Keep the previous address when the input is not a MAC; clearing the box turns the feature off.
+                if (mac != null) Settings.TvMacAddress = WakeOnLan.Format(mac);
+                else if (string.IsNullOrWhiteSpace(value)) Settings.TvMacAddress = "";
+                Raise();
+                Changed();
+            }
+        }
         public bool WakeTvOnManualSwitch { get => Settings.WakeTvOnManualSwitch; set { Settings.WakeTvOnManualSwitch = value; Raise(); Changed(); } }
         public bool ReturnTvHomeOnManualSwitch { get => Settings.ReturnTvHomeOnManualSwitch; set { Settings.ReturnTvHomeOnManualSwitch = value; Raise(); Changed(); } }
         public string AdbPath { get => Settings.AdbPath; set { Settings.AdbPath = value.Trim(); Raise(); Changed(); } }

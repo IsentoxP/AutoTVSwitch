@@ -179,6 +179,7 @@ namespace AutoTVSwitch.UI
                 };
                 item.Click += (_, _) => Task.Run(() =>
                 {
+                    _app.Controller.ReleaseAudio();
                     var (ok, changed, msg) = AudioManager.SetDefaultPlaybackDevice(captured.Id, retryMs: 0);
                     if (ok && changed) Logger.Info(msg);
                     else if (!ok) Logger.Warn("Quick audio switch failed: " + msg);

@@ -1,0 +1,44 @@
+# Pushing a tag like v1.3.0 builds, tests, and prepares a draft release with a checksum.
+# The draft is published by hand after checking it.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Check that the tag matches the project version
+        run: |
+          $version = ([xml](Get-Content src/AutoTVSwitch/AutoTVSwitch.csproj)).Project.PropertyGroup.Version | Where-Object { $_ }
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match project version $version." }
+
+      - name: Build and test
+        run: |
+          dotnet build AutoTVSwitch.slnx -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project tests/AutoTVSwitch.Tests -c Release --no-build
+
+      - name: Publish single file
+        run: dotnet publish src/AutoTVSwitch -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o dist
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $hash = (Get-FileHash dist/AutoTVSwitch.exe -Algorithm SHA256).Hash
+          "$hash  AutoTVSwitch.exe" | Out-File dist/AutoTVSwitch.exe.sha256 -Encoding ascii
+          gh release create $env:GITHUB_REF_NAME dist/AutoTVSwitch.exe dist/AutoTVSwitch.exe.sha256 --draft --generate-notes --title "AutoTVSwitch $env:GITHUB_REF_NAME"

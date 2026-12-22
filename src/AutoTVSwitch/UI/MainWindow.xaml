@@ -5,7 +5,7 @@
         Title="AutoTVSwitch" Width="1100" Height="768" MinWidth="920" MinHeight="580"
         Background="#0B0C0F" Foreground="{StaticResource Text}"
         FontFamily="{StaticResource UiFont}" FontSize="13"
-        WindowStartupLocation="CenterScreen" Icon="/Assets/app.ico"
+        WindowStartupLocation="CenterScreen" Icon="pack://application:,,,/AutoTVSwitch;component/Assets/app.ico"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
   <WindowChrome.WindowChrome>
     <WindowChrome CaptionHeight="42" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False" />
@@ -408,7 +408,7 @@
                         <Grid Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="6" Margin="0,12,0,0">
                           <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="12" />
                             <ColumnDefinition Width="*" />
@@ -423,8 +423,9 @@
                               </DataTemplate>
                             </ComboBox.ItemTemplate>
                           </ComboBox>
-                          <ComboBox Grid.Column="2" MinWidth="156"
+                          <ComboBox Grid.Column="2" MinWidth="156" Margin="10,0,0,0"
                                     ItemsSource="{Binding DataContext.DlgChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    Visibility="{Binding DataContext.UseAdb, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVis}}"
                                     SelectedItem="{Binding Dlg}" ToolTip="Optional: toggle Dual Line Gate (120 Hz mode) on supported Fire OS / MediaTek TVs via ADB">
                             <ComboBox.ItemTemplate>
                               <DataTemplate>
@@ -607,6 +608,30 @@
                     </StackPanel>
                   </CheckBox>
 
+                  <DockPanel Margin="0,16,0,0">
+                    <Grid DockPanel.Dock="Right" Width="180" VerticalAlignment="Center">
+                      <TextBox x:Name="MacBox" Text="{Binding TvMacAddress, UpdateSourceTrigger=LostFocus}" ToolTip="MAC address of the TV, e.g. A1:B2:C3:D4:E5:F6" />
+                      <TextBlock Text="A1:B2:C3:D4:E5:F6" IsHitTestVisible="False" VerticalAlignment="Center" Margin="11,0,10,0"
+                                 Foreground="{StaticResource TextFaint}" FontSize="12">
+                        <TextBlock.Style>
+                          <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding Text, ElementName=MacBox}" Value="">
+                                <Setter Property="Visibility" Value="Visible" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </TextBlock.Style>
+                      </TextBlock>
+                    </Grid>
+                    <StackPanel Margin="0,0,16,0">
+                      <TextBlock Text="Wake TV over the network (Wake-on-LAN)" />
+                      <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"
+                                 Text="Optional, works without ADB if the TV supports it. Enter the MAC address from the TV's network settings; leave empty to turn off." />
+                    </StackPanel>
+                  </DockPanel>
+
                   <TextBlock Text="DETECTED DISPLAYS" Style="{StaticResource Overline}" Margin="0,18,0,8" />
                   <ItemsControl ItemsSource="{Binding Displays}">
                     <ItemsControl.ItemTemplate>
@@ -644,7 +669,7 @@
                     <Button Style="{StaticResource IconButton}" Content="&#xE72C;" ToolTip="Refresh audio devices" HorizontalAlignment="Right" Click="RefreshAudio_Click" />
                   </DockPanel>
                   <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,14"
-                             Text="Optionally switch your default Windows playback device alongside your display (e.g. desk headphones on Desktop, HDMI TV / AVR on TV)." />
+                             Text="Optionally switch your default Windows playback device alongside your display (e.g. desk headphones on Desktop, HDMI TV / AVR on TV). The TV usually appears in this list only while it is active." />
                   <Grid>
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="*" />

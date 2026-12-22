@@ -1,5 +1,4 @@
 using System;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
@@ -78,11 +77,6 @@ namespace AutoTVSwitch.UI
             WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
 
         private void CloseWindow_Click(object sender, RoutedEventArgs e) => Close();
-
-        protected override void OnClosing(CancelEventArgs e)
-        {
-            base.OnClosing(e);
-        }
 
         public void ShowAndActivate()
         {
@@ -300,7 +294,7 @@ namespace AutoTVSwitch.UI
             var dlg = new OpenFileDialog
             {
                 Title = "Select application or script to run on desktop return",
-                Filter = "Applications & Scripts (*.exe;*.lnk;*.bat;*.cmd;*.ps1)|*.exe;*.lnk;*.bat;*.cmd;*.ps1|All files (*.*)|*.*",
+                Filter = "Applications & batch files (*.exe;*.lnk;*.bat;*.cmd)|*.exe;*.lnk;*.bat;*.cmd|All files (*.*)|*.*",
                 CheckFileExists = true
             };
             if (dlg.ShowDialog(this) == true)

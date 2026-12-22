@@ -222,6 +222,19 @@ namespace AutoTVSwitch.Display
             }
         }
 
+        /// <summary>Waits until all given displays are connected or the timeout expires; returns the IDs that are.</summary>
+        public static HashSet<string> WaitForConnected(IReadOnlyList<string> ids, int timeoutMs)
+        {
+            var deadline = Environment.TickCount64 + timeoutMs;
+            while (true)
+            {
+                var displays = GetDisplays().Where(d => d.Connected).ToList();
+                var found = ids.Where(id => displays.Any(d => MatchesId(d, id))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (found.Count >= ids.Distinct(StringComparer.OrdinalIgnoreCase).Count() || Environment.TickCount64 >= deadline) return found;
+                Thread.Sleep(250);
+            }
+        }
+
         /// <summary>Activates exactly the given displays (by display id) and disables every other output.</summary>
         public static void SetActiveDisplays(IReadOnlyList<string> ids)
         {
@@ -506,6 +519,36 @@ namespace AutoTVSwitch.Display
         }
 
         /// <summary>
+        /// Reads HDR support and state. Windows 11 24H2 separates HDR from wide color gamut; the older call reports
+        /// "enabled" for both, so an SDR display with automatic color management would look like HDR is already on.
+        /// </summary>
+        private static int QueryHdr(LUID adapter, uint targetId, out bool supported, out bool enabled, out bool modernApi)
+        {
+            var info2 = new DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2();
+            info2.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2;
+            info2.header.size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2>();
+            info2.header.adapterId = adapter;
+            info2.header.id = targetId;
+            modernApi = DisplayConfigGetDeviceInfo(ref info2) == ERROR_SUCCESS;
+            if (modernApi)
+            {
+                supported = (info2.value & 0x10) != 0;
+                enabled = (info2.value & 0x20) != 0;
+                return ERROR_SUCCESS;
+            }
+
+            var info = new DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO();
+            info.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+            info.header.size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>();
+            info.header.adapterId = adapter;
+            info.header.id = targetId;
+            int err = DisplayConfigGetDeviceInfo(ref info);
+            supported = (info.value & 1) != 0;
+            enabled = (info.value & 2) != 0;
+            return err;
+        }
+
+        /// <summary>
         /// Enables or disables Windows HDR (Advanced Color) on the given active display.
         /// Returns (ok, changed, message). Never throws on unsupported displays.
         /// </summary>
@@ -551,18 +594,9 @@ namespace AutoTVSwitch.Display
                         return (false, false, $"Display \"{displayId}\" is not currently active.");
 
                     var (adapter, targetId) = match.Value;
-                    var get = new DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO();
-                    get.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
-                    get.header.size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>();
-                    get.header.adapterId = adapter;
-                    get.header.id = targetId;
-
-                    int err = DisplayConfigGetDeviceInfo(ref get);
+                    int err = QueryHdr(adapter, targetId, out bool supported, out bool currentlyEnabled, out bool modernApi);
                     if (err != ERROR_SUCCESS)
                         return (false, false, $"Could not query HDR capability (error {err}).");
-
-                    bool supported = (get.value & 1) != 0;
-                    bool currentlyEnabled = (get.value & 2) != 0;
                     if (!supported)
                         return (false, false, "Display does not report HDR support.");
                     if (currentlyEnabled == enable)
@@ -572,7 +606,7 @@ namespace AutoTVSwitch.Display
                     {
                         value = enable ? 1u : 0u
                     };
-                    set.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE;
+                    set.header.type = modernApi ? DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE : DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE;
                     set.header.size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE>();
                     set.header.adapterId = adapter;
                     set.header.id = targetId;

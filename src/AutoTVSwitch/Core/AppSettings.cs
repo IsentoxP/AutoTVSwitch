@@ -67,6 +67,7 @@ namespace AutoTVSwitch.Core
         public string AdbPath { get; set; } = "";
         public string TvHdmiInputId { get; set; } = "HW2";
         public int TvHdmiPort { get; set; } = 1;
+        public string TvMacAddress { get; set; } = "";   // optional Wake-on-LAN target; works without ADB
         public bool WakeTvOnManualSwitch { get; set; } = true;
         public bool ReturnTvHomeOnManualSwitch { get; set; } = true;
         public int TvMenuPictureIndex { get; set; } = 2;   // "Picture" entry in quick settings (0-based)
@@ -102,7 +103,7 @@ namespace AutoTVSwitch.Core
         /// <summary>True when ADB is enabled for manual switches only (no background watcher; disconnects afterwards).</summary>
         [JsonIgnore] public bool IsAdbOnDemand => UseAdb && !AutoSwitch;
 
-        public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AutoTVSwitch");
+        public static string Folder { get; internal set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AutoTVSwitch");
         private static string FilePath => Path.Combine(Folder, "settings.json");
         private static readonly object SaveSync = new();
 
@@ -155,6 +156,7 @@ namespace AutoTVSwitch.Core
             TvHdmiPort = Math.Clamp(TvHdmiPort, 1, 4);
             TvMenuPictureIndex = Math.Clamp(TvMenuPictureIndex, 0, 50);
             TvMenuDlgIndex = Math.Clamp(TvMenuDlgIndex, 0, 50);
+            TvMacAddress = WakeOnLan.ParseMac(TvMacAddress) is { } mac ? WakeOnLan.Format(mac) : "";
             TvId = (TvId ?? "").Trim();
             TvName = string.IsNullOrWhiteSpace(TvName) ? "TV" : TvName.Trim();
             DesktopHotkey = (DesktopHotkey ?? "").Trim();

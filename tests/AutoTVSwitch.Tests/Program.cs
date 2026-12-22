@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Input;
 using AutoTVSwitch.Core;
 using AutoTVSwitch.Display;
@@ -16,6 +19,9 @@ namespace AutoTVSwitch.Tests
         [STAThread]
         private static int Main()
         {
+            // Keep test warnings out of the log of an installed copy.
+            AppSettings.Folder = CreateTempDir();
+
             Run("AppSettings: Clean defaults contain no personal hardware data", TestCleanDefaults);
             Run("AppSettings: Normalization clamps values and deduplicates mode IDs", TestAppSettingsNormalize);
             Run("AppSettings: SaveTo / LoadFrom round-trip", TestAppSettingsRoundTrip);
@@ -33,9 +39,14 @@ namespace AutoTVSwitch.Tests
             Run("SwitchController: MatchTvMode handles exact, preferred, and 48->24 Hz fallback", TestMatchTvMode);
             Run("SwitchController: ParseLaunchTarget handles URIs, quoted paths, and args", TestParseLaunchTarget);
             Run("SwitchController: ParseDesktopReturnAction handles URI, close:, minimize:", TestParseDesktopReturnAction);
+            Run("SwitchController: PlanDesktop survives missing monitors", TestPlanDesktop);
+            Run("WakeOnLan: MAC parsing and magic packet", TestWakeOnLan);
+            Run("RemoteCommand: Command line parsing and mode lookup", TestRemoteCommandParse);
+            Run("RemoteCommand: Delivery to the running instance", TestRemoteCommandPipe);
             Run("UpdateChecker: ParseVersion and ParseReleaseJson compare semver safely", TestUpdateChecker);
             Run("HotkeyManager: TryParse and Format round-trip", TestHotkeyParseAndFormat);
 
+            try { Directory.Delete(AppSettings.Folder, true); } catch { }
             Console.WriteLine();
             Console.WriteLine($"Tests completed: {_passed} passed, {_failed} failed.");
             return _failed == 0 ? 0 : 1;
@@ -421,6 +432,92 @@ namespace AutoTVSwitch.Tests
             Assert(SwitchController.MatchTvMode(modes, 1920, 1080, 60) == null, "120 Hz mode must not match 60 Hz");
         }
 
+        private static void TestPlanDesktop()
+        {
+            var saved = new List<MonitorSetting>
+            {
+                new() { Id = "SIDE", Width = 1440, Height = 2560, RefreshRate = 60, X = -1440, Y = -300, Orientation = 1 },
+                new() { Id = "MAIN", Width = 2560, Height = 1440, RefreshRate = 165, Primary = true },
+                new() { Id = "RIGHT", Width = 1920, Height = 1080, RefreshRate = 60, X = 2560, Y = 100 }
+            };
+
+            var all = SwitchController.PlanDesktop(saved, _ => true);
+            AssertEqual(3, all.Count, "All monitors planned");
+            AssertEqual("MAIN", all[0].Id, "Primary comes first");
+            AssertEqual(-1440, all[1].X, "Positions unchanged when everything is connected");
+            AssertEqual(1, all[1].Orientation, "Orientation kept");
+
+            var noMain = SwitchController.PlanDesktop(saved, id => id != "MAIN");
+            AssertEqual(2, noMain.Count, "Missing monitor skipped");
+            Assert(noMain[0].Primary && noMain[0].Id == "SIDE", "First remaining monitor becomes primary");
+            AssertEqual(0, noMain[0].X, "New primary X");
+            AssertEqual(0, noMain[0].Y, "New primary Y");
+            AssertEqual(4000, noMain[1].X, "Relative X kept");
+            AssertEqual(400, noMain[1].Y, "Relative Y kept");
+            Assert(!noMain[1].Primary, "Exactly one primary");
+
+            AssertEqual(0, SwitchController.PlanDesktop(saved, _ => false).Count, "Nothing connected");
+        }
+
+        private static void TestWakeOnLan()
+        {
+            foreach (var text in new[] { "a1:b2:c3:d4:e5:f6", "A1-B2-C3-D4-E5-F6", "A1B2C3D4E5F6", " a1b2.c3d4.e5f6 " })
+                AssertEqual("A1:B2:C3:D4:E5:F6", WakeOnLan.Format(WakeOnLan.ParseMac(text)!), text);
+            foreach (var text in new[] { null, "", "A1:B2:C3", "G1:B2:C3:D4:E5:F6", "00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF" })
+                Assert(WakeOnLan.ParseMac(text) == null, $"Rejects <{text}>");
+
+            var packet = WakeOnLan.BuildPacket(WakeOnLan.ParseMac("A1:B2:C3:D4:E5:F6")!);
+            AssertEqual(102, packet.Length, "Packet length");
+            for (int i = 0; i < 6; i++) AssertEqual((byte)0xFF, packet[i], "Sync byte");
+            AssertEqual((byte)0xA1, packet[6], "First MAC byte");
+            AssertEqual((byte)0xF6, packet[101], "Last MAC byte");
+            Assert(!WakeOnLan.Send("not a mac"), "Invalid MAC is never sent");
+
+            var s = new AppSettings { TvMacAddress = "a1-b2-c3-d4-e5-f6" };
+            s.Normalize();
+            AssertEqual("A1:B2:C3:D4:E5:F6", s.TvMacAddress, "Normalized");
+            s.TvMacAddress = "junk";
+            s.Normalize();
+            AssertEqual("", s.TvMacAddress, "Invalid MAC cleared");
+        }
+
+        private static void TestRemoteCommandParse()
+        {
+            AssertEqual(new RemoteCommand(CommandKind.Show), RemoteCommand.Parse(Array.Empty<string>()), "No args");
+            AssertEqual(new RemoteCommand(CommandKind.Tray), RemoteCommand.Parse(new[] { "--tray" }), "--tray");
+            AssertEqual(new RemoteCommand(CommandKind.Exit), RemoteCommand.Parse(new[] { "--EXIT" }), "--EXIT");
+            AssertEqual(new RemoteCommand(CommandKind.Desktop), RemoteCommand.Parse(new[] { "--desktop" }), "--desktop");
+            AssertEqual(new RemoteCommand(CommandKind.Tv), RemoteCommand.Parse(new[] { "--tv" }), "--tv");
+            AssertEqual(new RemoteCommand(CommandKind.Tv, "120 Hz Gaming"), RemoteCommand.Parse(new[] { "--tv", "120", "Hz", "Gaming" }), "Unquoted name");
+
+            var s = AppSettings.CreateDefault();
+            AssertEqual("standard", RemoteCommand.FindMode(s, "")?.Id, "Default mode");
+            AssertEqual("movies", RemoteCommand.FindMode(s, "mOvIeS")?.Id, "By name");
+            AssertEqual("high-hz", RemoteCommand.FindMode(s, "high-hz")?.Id, "By ID");
+            AssertEqual("broadcast", RemoteCommand.FindMode(s, "3")?.Id, "By position");
+            Assert(RemoteCommand.FindMode(s, "9") == null && RemoteCommand.FindMode(s, "nope") == null, "Unknown mode");
+            Assert(RemoteCommand.Deserialize("99\tx") == null && RemoteCommand.Deserialize("junk") == null, "Malformed input ignored");
+        }
+
+        private static void TestRemoteCommandPipe()
+        {
+            var pipe = "AutoTVSwitch.Tests." + Guid.NewGuid().ToString("N");
+            Assert(!new RemoteCommand(CommandKind.Show).Send(pipe, 100), "No listener");
+
+            using var cts = new CancellationTokenSource();
+            using var received = new BlockingCollection<RemoteCommand>();
+            var server = Task.Run(() => RemoteCommand.ListenAsync(pipe, received.Add, cts.Token));
+            // Two in a row: the listener must come back after each client.
+            foreach (var sent in new[] { new RemoteCommand(CommandKind.Tv, "Kino äöü"), new RemoteCommand(CommandKind.Desktop) })
+            {
+                Assert(sent.Send(pipe), "Delivered");
+                Assert(received.TryTake(out var got, 3000), "Received");
+                AssertEqual(sent, got, "Round trip");
+            }
+            cts.Cancel();
+            Assert(server.Wait(3000), "Listener stops on cancel");
+        }
+
         private static void TestParseLaunchTarget()
         {
             var u = SwitchController.ParseLaunchTarget("steam://open/bigpicture");
@@ -437,6 +534,10 @@ namespace AutoTVSwitch.Tests
             AssertEqual("notepad.exe", simple.file, "Simple exe");
             AssertEqual("readme.txt", simple.args, "Simple args");
             AssertEqual(false, simple.isUri, "Simple not URI");
+
+            var spaced = SwitchController.ParseLaunchTarget(@"C:\Program Files\Kodi 99\kodi.exe -fs");
+            AssertEqual(@"C:\Program Files\Kodi 99\kodi.exe", spaced.file, "Unquoted path with spaces");
+            AssertEqual("-fs", spaced.args, "Unquoted path args");
 
             var empty = SwitchController.ParseLaunchTarget("   ");
             AssertEqual("", empty.file, "Empty");

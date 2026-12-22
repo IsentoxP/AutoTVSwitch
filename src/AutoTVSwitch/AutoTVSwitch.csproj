@@ -11,7 +11,7 @@
     <RootNamespace>AutoTVSwitch</RootNamespace>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <Description>Windows tray app that switches between desktop monitors and a TV, with optional Android TV / Fire OS ADB automation.</Description>
     <Copyright>GNU GPL v3.0</Copyright>
     <Product>AutoTVSwitch</Product>
